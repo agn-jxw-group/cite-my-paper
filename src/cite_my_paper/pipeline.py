@@ -338,25 +338,7 @@ def execute(
         model=llm.model,
         usage=llm.usage,
         usage_by_stage=usage_by_stage(llm.usage),
-        direction_pending={
-            d: sum(
-                not r["screened"]
-                or not json.loads(r["screened"])
-                or (
-                    d in json.loads(r["screened"]).get("routing", {}).get("directions", {})
-                    and (
-                        not r["analysis"]
-                        or not json.loads(r["analysis"])
-                        .get("coverage", {})
-                        .get("per_direction", {})
-                        .get(d, {})
-                        .get("complete", json.loads(r["analysis"]).get("level") == "fulltext")
-                    )
-                )
-                for r in rows
-            )
-            for d in snapshots
-        },
+        direction_pending={d: sum(pending_for_direction(r, d) for r in rows) for d in snapshots},
     )
     run["direction_pending"].update({d: len(rows) for d, s in statuses.items() if s["status"] == "paused"})
     save(folder / "run.json", run)
@@ -424,3 +406,19 @@ def usage_by_stage(records):
         for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
             totals[key] += record.get("usage", {}).get(key, 0)
     return stages
+
+
+def pending_for_direction(row, direction):
+    screen = (json.loads(row["screened"]) if row["screened"] else None) or {}
+    if not screen or not screen.get("complete", True):
+        return True
+    ids = set(screen.get("routing", {}).get("directions", {}).get(direction, []))
+    if not any(
+        m["paper_id"] in ids and (passes_screen(m) or m.get("uncertain")) for m in screen.get("matches", [])
+    ):
+        return False
+    analysis = (json.loads(row["analysis"]) if row["analysis"] else None) or {}
+    coverage = analysis.get("coverage", {}).get("per_direction", {}).get(direction)
+    return not (
+        coverage.get("complete", False) if coverage is not None else analysis.get("level") == "fulltext"
+    )

@@ -64,3 +64,34 @@ def test_ceiling_and_configurable_thresholds():
     assert len(direction_selections(rows, Config())["LRD"]) == 5
     assert not direction_selections(rows, Config(report={"min_main_relevance": 4}))["LRD"]
     assert len(direction_selections(rows[:2], Config())["LRD"]) == 2
+
+
+def test_pending_count_handles_serialized_null_and_rejected_matches():
+    import json
+    from cite_my_paper.pipeline import pending_for_direction
+
+    r = {
+        "analysis": "null",
+        "screened": json.dumps(
+            {
+                "complete": True,
+                "routing": {"directions": {"LRD": ["a"]}},
+                "matches": [
+                    {"paper_id": "a", "connection_type": "unrelated", "relevance": 0, "uncertain": False}
+                ],
+            }
+        ),
+    }
+    assert not pending_for_direction(r, "LRD")
+    r["screened"] = json.dumps(
+        {
+            "complete": True,
+            "routing": {"directions": {"LRD": ["a"]}},
+            "matches": [
+                {"paper_id": "a", "connection_type": "direct_science", "relevance": 3, "uncertain": False}
+            ],
+        }
+    )
+    assert pending_for_direction(r, "LRD")
+    r["analysis"] = json.dumps({"level": "fulltext"})
+    assert not pending_for_direction(r, "LRD")
