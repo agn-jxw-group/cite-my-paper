@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>cite-my-paper digest</title></head>
+<body style="margin:0;padding:20px 10px;background-color:#0e1117;color:#d6d9e1;font-family:Menlo,Consolas,monospace;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#0e1117;"><tr><td align="center">
+<table role="presentation" width="680" cellspacing="0" cellpadding="0" style="width:100%;max-width:680px;table-layout:fixed;background-color:#111722;border:1px solid #36435b;border-radius:8px;"><tr><td style="padding:22px 24px;">
+<p style="margin:0 0 6px;color:#8eabff;font-size:10px;letter-spacing:2px;">RESEARCH DIGEST</p>
+<h1 style="margin:0 0 8px;font-size:24px;font-weight:500;color:#edf1fa;">cite-my-paper</h1>
+<p style="margin:0;font-size:12px;color:#aab9d0;">{{ run.start }}{% if run.end != run.start %} — {{ run.end }}{% endif %} · UTC</p>
+{% if run.mode %}<p style="margin:14px 0 0;padding:10px;border:1px solid #665a3c;background-color:#252017;color:#e7cc9b;font-size:11px;line-height:1.6;">{{ run.mode }}</p>{% endif %}
+<p style="margin:14px 0 0;color:#95a6c2;font-size:11px;line-height:1.6;">{{ total }} unique papers selected · {{ run.pending }} pending<br>Full evidence, contacts and suggested messages: attached HTML report.</p>
+{% for section in sections %}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:24px;border-top:3px solid {{ '#b39adb' if loop.index is even else '#8eabff' }};background-color:#1c2638;"><tr><td style="padding:12px 14px;color:#e5ebf8;font-size:16px;font-weight:bold;overflow-wrap:anywhere;">{{ section.direction }}</td><td align="right" width="85" style="padding:12px 14px;color:#bdcce5;font-size:11px;">{{ section['items']|length }} selected</td></tr></table>
+{% for item in section['items'] %}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-bottom:1px solid #344159;"><tr><td width="25" valign="top" style="padding:15px 0;color:#e5b67a;font-size:11px;">{{ '%02d'|format(loop.index) }}</td><td style="padding:13px 0 15px;overflow-wrap:anywhere;word-break:break-word;">
+<a href="{{ item.url }}" style="font-size:14px;line-height:1.55;color:#b9ceff;text-decoration:none;font-weight:bold;">{{ item.title }}</a>
+{% if not item.reason_names_reference %}<p style="margin:7px 0 5px;color:#cfb9f2;font-size:11px;line-height:1.6;">Our work: {% if item.authored_url %}<a href="{{ item.authored_url }}" title="{{ item.authored_title }}" style="color:#cfb9f2;text-decoration:none;">{{ item.authored_reference }}</a>{% else %}{{ item.authored_reference }}{% endif %}{% if item.additional_authored_count %}<span style="color:#8e9db7;"> · +{{ item.additional_authored_count }} in attachment</span>{% endif %}</p>{% endif %}
+<p style="margin:6px 0;font-size:12px;line-height:1.6;color:#c0cbdd;">{% if item.reason_names_reference %}{{ item.reason_prefix }}{% if item.authored_url %}<a href="{{ item.authored_url }}" title="{{ item.authored_title }}" style="color:#cfb9f2;text-decoration:none;">{{ item.authored_reference }}</a>{% else %}<span style="color:#cfb9f2;">{{ item.authored_reference }}</span>{% endif %}{{ item.reason_suffix }}{% else %}{{ item.reason }}{% endif %}</p>
+<p style="margin:0;color:#96bcae;font-size:10px;line-height:1.5;">{{ item.label }} · Relevance {{ item.relevance }}/4 · Citation: {{ item.citation|replace('_',' ') }}</p>
+</td></tr></table>
+{% else %}<p style="margin:12px 0;font-size:12px;line-height:1.6;color:#9daec7;">{{ 'Direction paused; see the attached report.' if section.status == 'paused' else 'No strong matches today.' }}</p>{% endfor %}
+{% endfor %}
+<p style="margin:24px 0 0;padding-top:14px;border-top:2px solid #465774;font-size:10px;line-height:1.7;color:#93a5c2;">Each direction has its own selection limit. A paper may appear in multiple directions.<br>Attached: cite-my-paper-full-report.html · No messages sent to paper authors.</p>
+</td></tr></table></td></tr></table></body></html>

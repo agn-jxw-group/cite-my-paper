@@ -1,0 +1,419 @@
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
+from pathlib import Path
+
+from jinja2 import Environment
+
+from .core import Config, Store, digest, save, utcnow
+from .science import passes_screen
+from .references import fallback_reference
+from .policy import main_pairs, direction_complete, contact_pair, rejection_reasons
+
+TEMPLATE = (Path(__file__).parent / "templates/report.html").read_text()
+EMAIL_TEMPLATE = (Path(__file__).parent / "templates/email.html").read_text()
+
+
+def relevant(pair):
+    return passes_screen(pair) if "connection_type" in pair else pair["relevance"] >= 2
+
+
+def rank_key(row, direction=None):
+    ids = set(row.get("directions", {}).get(direction, [])) if direction else None
+    pairs = [p for p in row["pairs"] if ids is None or p["paper_id"] in ids]
+    best = max(((p["relevance"], p["contact_value"]) for p in pairs if relevant(p)), default=(0, 0))
+    return (*best, row["level"] == "fulltext", row["paper"]["updated"])
+
+
+def direction_selections(rows, cfg):
+    directions = sorted({d for r in rows for d in r.get("directions", {})})
+    # Preserve the ability to render historical reports without fabricating direction coverage.
+    if not directions:
+        directions = ["Legacy results (direction coverage unavailable)"]
+    result = {}
+    for direction in directions:
+        eligible = [r for r in rows if direction_complete(r, direction) and main_pairs(r, direction, cfg)]
+        limit = cfg.report.per_direction.get(direction, cfg.report.max_contact_recommendations)
+        result[direction] = sorted(
+            eligible, key=lambda r: rank_key(r, direction if r.get("directions") else None), reverse=True
+        )[:limit]
+    return result
+
+
+def recommendation_label(row, direction, cfg=None):
+    cfg = cfg or Config()
+    pairs = main_pairs(row, direction, cfg)
+    if any(contact_pair(p, cfg) for p in pairs):
+        return "Contact opportunity"
+    if pairs and all(p["citation"]["status"] == "cited" for p in pairs):
+        return "Already cited"
+    if any(p["citation"]["status"] == "unknown" for p in pairs):
+        return "Reading interest · citation unverified"
+    return "Reading interest"
+
+
+def signature(row):
+    return digest([row["paper"]["id"], row["level"], row["pairs"], row["summary"]])
+
+
+def report(folder: Path, run: dict, rows: list, cfg: Config):
+    rows = sorted(rows, key=rank_key, reverse=True)
+    references = report_references(folder, run)
+    save(folder / "authored-references.json", references)
+
+    selections = direction_selections(rows, cfg)
+
+    def label(row, direction):
+        return recommendation_label(row, direction, cfg)
+
+    save(
+        folder / "selection-audit.json",
+        [
+            {
+                "id": r["paper"]["id"],
+                "directions": {
+                    d: {
+                        "complete": direction_complete(r, d),
+                        "selected": r in selections.get(d, []),
+                        "pairs": [
+                            {"paper_id": p["paper_id"], "reasons": rejection_reasons(p, cfg)}
+                            for p in r["pairs"]
+                            if p["paper_id"] in ids
+                        ],
+                    }
+                    for d, ids in r.get("directions", {}).items()
+                },
+            }
+            for r in rows
+        ],
+    )
+    for direction, status in run.get("directions", {}).items():
+        if status["status"] == "ready":
+            selections.setdefault(direction, [])
+    if len(selections) > 1 and not any(r.get("directions") for r in rows):
+        selections.pop("Legacy results (direction coverage unavailable)", None)
+    top = list({r["paper"]["id"]: r for items in selections.values() for r in items}.values())
+    other = [r for r in rows if r not in top and any(relevant(p) for p in r["pairs"])]
+    pending = [
+        r
+        for r in rows
+        if r not in top
+        and r not in other
+        and (r["level"] == "screening pending" or not r.get("coverage", {}).get("complete", True))
+    ]
+    other += pending
+    dismissed = [r for r in rows if r not in top and r not in other]
+    groups = [
+        ("Selected paper details", top),
+        ("Other relevant or pending papers", other),
+        ("Excluded after review (audit)", dismissed),
+    ]
+    save(
+        folder / "selections.json",
+        {
+            d: [{"id": r["paper"]["id"], "label": label(r, d)} for r in items]
+            for d, items in selections.items()
+        },
+    )
+    rendered = (
+        Environment(autoescape=True)
+        .from_string(TEMPLATE)
+        .render(
+            run=run,
+            rows=rows,
+            groups=groups,
+            selections=selections,
+            label=label,
+            references=references,
+            stats=json.dumps(run, ensure_ascii=False, indent=2),
+        )
+    )
+    (folder / "report.html").write_text(rendered)
+    lines = [
+        f"# cite-my-paper {run['start']} — {run['end']}",
+        "",
+        "Dates: UTC submission/update",
+        "",
+        f"Discovered: {run['discovered']}; pending: {run['pending']}; errors: {run['errors']}",
+        "",
+    ]
+    for direction, items in selections.items():
+        lines += ["## " + direction, ""]
+        lines += ["- " + r["paper"]["title"] + " — " + label(r, direction) for r in items]
+        lines += [""]
+    for group, items in groups:
+        lines += ["## " + group, ""]
+        for row in items:
+            lines += [f"### {row['paper']['title']}", row["paper"]["url"], row["level"], row["summary"], ""]
+            for pair in row["pairs"]:
+                lines += [
+                    f"- {pair['paper_id']}: {pair['reason']} [Citation: {pair['citation']['status']}]",
+                    pair["citation_scenario"],
+                ]
+                for evidence in pair.get("evidence", []):
+                    lines += [
+                        f"> {evidence['quote']}",
+                        f"Source: {evidence['location']}; Exact-quote verification: {evidence['verified']}",
+                    ]
+                lines.extend("Limitations / differences: " + item for item in pair.get("limitations", []))
+            for contact in row["contacts"]:
+                lines += [
+                    "Contact: " + contact.get("author", "") + " " + contact["email"],
+                    "Affiliation: " + (contact.get("affiliation") or "—"),
+                ]
+            lines += ["", row["suggested_message"], ""]
+    lines += [
+        "## Direction status and usage",
+        "",
+        json.dumps(
+            {k: run.get(k, {}) for k in ("directions", "direction_pending", "usage_by_stage")}, indent=2
+        ),
+        "",
+    ]
+    (folder / "report.md").write_text("\n".join(lines))
+    with (folder / "ranking.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "arxiv_id",
+                "directions",
+                "selected_in",
+                "title",
+                "level",
+                "authored_paper",
+                "relevance",
+                "contact_value",
+                "citation",
+                "reason",
+            ],
+        )
+        writer.writeheader()
+        for row in rows:
+            for p in row["pairs"]:
+                writer.writerow(
+                    {
+                        "arxiv_id": row["paper"]["id"],
+                        "directions": ";".join(
+                            d for d, ids in row.get("directions", {}).items() if p["paper_id"] in ids
+                        ),
+                        "selected_in": ";".join(d for d, values in selections.items() if row in values),
+                        "title": row["paper"]["title"],
+                        "level": row["level"],
+                        "authored_paper": p["paper_id"],
+                        "relevance": p["relevance"],
+                        "contact_value": p["contact_value"],
+                        "citation": p["citation"]["status"],
+                        "reason": p["reason"],
+                    }
+                )
+    for row in rows:
+        safe_id = row["paper"]["id"].replace("/", "_")
+        save(folder / "analyses" / (safe_id + ".json"), row)
+        (folder / "drafts").mkdir(exist_ok=True)
+        (folder / "drafts" / (safe_id + ".txt")).write_text(row["suggested_message"])
+    render_email(folder, run, selections, cfg)
+    return rows
+
+
+def report_references(folder, run):
+    path = folder / "authored-cards.json"
+    cards = json.loads(path.read_text()) if path.exists() else []
+    return {**{c["paper_id"]: fallback_reference(c) for c in cards}, **run.get("authored_references", {})}
+
+
+def email_reason(pair, reference=None, references=None):
+    """Use the API's one-liner, or a whole sentence from historical analysis. Never clip text."""
+    text = re.sub(r"\s+", " ", pair.get("email_reason") or pair.get("reason", "")).strip()
+    if reference:
+        text = re.sub(
+            r"\bBoth (?:papers|works|studies)\b", lambda m: "This paper and " + reference, text, flags=re.I
+        )
+        text = re.sub(r"\bour (?:paper|work|study)\b", lambda m: reference, text, flags=re.I)
+        for ident, entry in (references or {}).items():
+            roman = re.search(r"-(II|I)-", ident)
+            if roman:
+                text = re.sub(r"\bPaper " + roman[1] + r"\b", lambda m, entry=entry: entry["reference"], text)
+    for boundary in re.finditer(r"[.!?](?=\s+[A-Z]|$)", text):
+        sentence = text[: boundary.end()]
+        if re.search(r"(?:\b(?:al|etc|vs|Dr|Mr|Ms|Prof|Fig|Sec)|\b[A-Z]|e\.g|i\.e)\.$", sentence):
+            continue
+        if "..." not in sentence and "…" not in sentence:
+            return sentence
+    if text and "..." not in text and "…" not in text:
+        return text if text.endswith((".", "!", "?")) else text + "."
+    return "See the complete scientific comparison in the attached report."
+
+
+def render_email(folder, run, selections, cfg=None):
+    cfg = cfg or Config()
+    """A short direction-based digest, separate from the complete evidence report."""
+    sections = []
+    total = set()
+    references = report_references(folder, run)
+    for direction in sorted(set(selections) | set(run.get("directions", {}))):
+        if run.get("directions", {}).get(direction, {}).get("status") == "removed":
+            continue
+        items = []
+        for row in selections.get(direction, []):
+            pairs = main_pairs(row, direction, cfg)
+            statuses = {p["citation"]["status"] for p in pairs}
+            citation = (
+                "partial"
+                if "cited" in statuses and len(statuses) > 1
+                else (
+                    "not_found"
+                    if "not_found" in statuses
+                    else ("cited" if statuses == {"cited"} else "unknown")
+                )
+            )
+            best = max(pairs, key=lambda p: (p["relevance"], p["contact_value"]))
+            authored = references.get(
+                best["paper_id"], {"reference": best["paper_id"], "title": best["paper_id"]}
+            )
+            reason = email_reason(best, authored["reference"], references)
+            prefix, named, suffix = reason.partition(authored["reference"])
+            items.append(
+                {
+                    "id": row["paper"]["id"],
+                    "title": row["paper"]["title"],
+                    "url": row["paper"]["url"],
+                    "reason": reason,
+                    "reason_names_reference": bool(named),
+                    "reason_prefix": prefix,
+                    "reason_suffix": suffix,
+                    "authored_reference": authored["reference"],
+                    "authored_title": authored["title"],
+                    "authored_url": "https://doi.org/" + authored["doi"] if authored.get("doi") else "",
+                    "additional_authored_count": len(pairs) - 1,
+                    "label": recommendation_label(row, direction, cfg),
+                    "relevance": best["relevance"],
+                    "citation": citation,
+                }
+            )
+            total.add(row["paper"]["id"])
+        sections.append(
+            {
+                "direction": direction,
+                "items": items,
+                "status": run.get("directions", {}).get(direction, {}).get("status", "ready"),
+            }
+        )
+    html = (
+        Environment(autoescape=True)
+        .from_string(EMAIL_TEMPLATE)
+        .render(run=run, sections=sections, total=len(total))
+    )
+    (folder / "email.html").write_text(html)
+    lines = ["cite-my-paper", run["start"] + " — " + run["end"] + " (UTC)"]
+    if run.get("mode"):
+        lines += [run["mode"]]
+    lines += [
+        f"{len(total)} unique selected papers; {run['pending']} pending.",
+        "Full evidence, contacts and suggested messages: attached HTML report.",
+        "",
+    ]
+    for section in sections:
+        lines += [section["direction"], "=" * len(section["direction"])]
+        for item in section["items"]:
+            lines += [
+                item["title"],
+                item["url"],
+                "Related authored work: " + item["authored_reference"],
+                item["reason"],
+                f"{item['label']}; relevance {item['relevance']}/4; citation {item['citation']}",
+                "",
+            ]
+        if not section["items"]:
+            lines += [
+                "Direction paused." if section["status"] == "paused" else "No strong matches today.",
+                "",
+            ]
+    (folder / "email.txt").write_text("\n".join(lines))
+    save(folder / "email-summary.json", {"unique_papers": len(total), "sections": sections})
+
+
+def build_message(user, recipients, folder, *, test=False):
+    """Build a reviewable MIME message without connecting to SMTP."""
+    msg = EmailMessage()
+    msg["Subject"] = ("[TEST] " if test else "") + "cite-my-paper · arXiv research digest"
+    msg["From"], msg["To"] = user, ", ".join(recipients)
+    msg["Date"], msg["Message-ID"] = formatdate(localtime=True), make_msgid()
+    if test:
+        msg.set_content((folder / "report.md").read_text())
+        msg.add_alternative((folder / "report.html").read_text(), subtype="html")
+    else:
+        if not all((folder / name).exists() for name in ("email.txt", "email.html")):
+            raise RuntimeError("Compact email digest missing; regenerate the report before sending")
+        msg.set_content((folder / "email.txt").read_text())
+        msg.add_alternative((folder / "email.html").read_text(), subtype="html")
+        msg.add_attachment(
+            (folder / "report.html").read_text(), subtype="html", filename="cite-my-paper-full-report.html"
+        )
+    return msg
+
+
+def mail_settings(cfg: Config):
+    user = os.environ.get(cfg.email.username_env, "").strip()
+    password = os.environ.get(cfg.email.password_env, "")
+    recipients = cfg.email.allowed_recipients or ([user] if user else [])
+    for address in [user, *recipients]:
+        if (
+            not address
+            or "\r" in address
+            or "\n" in address
+            or parseaddr(address)[1] != address
+            or "@" not in address
+        ):
+            raise RuntimeError("Invalid or missing configured mail address")
+    if not password:
+        raise RuntimeError(f"Missing environment variable: {cfg.email.password_env}")
+    if cfg.email.transport != "ssl":
+        raise RuntimeError("Only verified TLS SMTP (transport=ssl) is supported")
+    return user, password, recipients
+
+
+def send_mail(cfg: Config, store: Store, folder: Path, *, test=False):
+    user, password, recipients = mail_settings(cfg)
+    ident = digest([str(folder.resolve()), recipients, test])
+    previous = store.db.execute("SELECT status FROM deliveries WHERE id=?", (ident,)).fetchone()
+    if previous and previous[0] in {"sent", "sending", "unknown"}:
+        raise RuntimeError(
+            "Delivery already sent or outcome uncertain; refusing duplicate automatic delivery"
+        )
+    msg = build_message(user, recipients, folder, test=test)
+    data = {"status": "sending", "recipients": recipients, "at": utcnow(), "message_id": msg["Message-ID"]}
+
+    def persist(status):
+        data["status"] = status
+        store.db.execute(
+            "INSERT OR REPLACE INTO deliveries VALUES (?,?,?)", (ident, status, json.dumps(data))
+        )
+        store.db.commit()
+        save(folder / "delivery.json", data)
+
+    persist("sending")
+    submitting = False
+    try:
+        with smtplib.SMTP_SSL(
+            cfg.email.smtp_host, cfg.email.smtp_port, timeout=30, context=ssl.create_default_context()
+        ) as smtp:
+            smtp.login(user, password)
+            submitting = True
+            refused = smtp.send_message(msg, from_addr=user, to_addrs=recipients)
+            if refused:
+                persist("unknown")
+                raise RuntimeError("Some configured recipients were refused; inspect delivery before retry")
+    except Exception:
+        persist("unknown" if submitting else "failed")
+        raise RuntimeError(
+            "SMTP delivery failed; inspect delivery.json (credentials are not logged)"
+        ) from None
+    persist("sent")
+    return data

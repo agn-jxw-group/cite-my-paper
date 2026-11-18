@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily cite-my-paper arXiv monitoring
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/ssd/astrosoft/repository/cite-my-paper
+EnvironmentFile=%h/.config/cite-my-paper/env
+ExecStart=/ssd/astrosoft/repository/cite-my-paper/.venv/bin/cite-my-paper run --daily
+TimeoutStartSec=6h
+UMask=0077

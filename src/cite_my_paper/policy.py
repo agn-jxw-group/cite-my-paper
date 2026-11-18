@@ -1,0 +1,43 @@
+"""One shared eligibility policy for recommendations, labels and contact drafts."""
+
+from .science import SCIENTIFIC_CONNECTIONS
+
+
+def rejection_reasons(pair, cfg):
+    reasons = []
+    if pair.get("connection_type") not in SCIENTIFIC_CONNECTIONS:
+        reasons.append("no_specific_scientific_connection")
+    if pair.get("relevance", 0) < cfg.report.min_main_relevance:
+        reasons.append("below_main_relevance_threshold")
+    if pair.get("uncertain") is not False:
+        reasons.append(
+            "legacy_confidence_not_recorded" if "uncertain" not in pair else "uncertain_assessment"
+        )
+    if pair.get("needs_source_check", False):
+        reasons.append("source_check_pending")
+    return reasons
+
+
+def main_pair(pair, cfg):
+    return not rejection_reasons(pair, cfg)
+
+
+def contact_pair(pair, cfg):
+    return (
+        main_pair(pair, cfg)
+        and pair.get("contact_value", 0) >= cfg.report.min_contact_value
+        and pair.get("citation", {}).get("status") == "not_found"
+    )
+
+
+def direction_complete(row, direction):
+    coverage = row.get("coverage", {})
+    recorded = coverage.get("per_direction", {}).get(direction)
+    if recorded is not None:
+        return recorded.get("complete") is True
+    return row["level"] == "fulltext" and coverage.get("complete", True)
+
+
+def main_pairs(row, direction, cfg):
+    ids = row.get("directions", {}).get(direction)
+    return [p for p in row["pairs"] if (ids is None or p["paper_id"] in ids) and main_pair(p, cfg)]

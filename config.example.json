@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "llm": {
+    "base_url": "https://api.llm.ustc.edu.cn/v1",
+    "model": "deepseek-flash",
+    "api_key_env": "USTC_LLM_API_KEY",
+    "batch_size": 16,
+    "workers": 3,
+    "requests_per_minute": 18
+  },
+  "arxiv": {
+    "categories": [
+      "astro-ph.GA",
+      "astro-ph.HE",
+      "astro-ph.CO"
+    ],
+    "date_basis": "utc_submission_update"
+  },
+  "email": {
+    "enabled": true,
+    "smtp_host": "mail.ustc.edu.cn",
+    "smtp_port": 465,
+    "transport": "ssl",
+    "username_env": "USTC_MAIL",
+    "password_env": "USTC_MAIL_SMTP_PASSWORD",
+    "allowed_recipients": []
+  },
+  "report": {
+    "language": "en",
+    "max_contact_recommendations": 5,
+    "per_direction": {
+      "LRD": 5,
+      "accretion-disk": 5
+    },
+    "min_main_relevance": 3,
+    "min_contact_value": 2
+  },
+  "retrieval": {
+    "card_batch_size": 6,
+    "leaf_size": 12,
+    "children_per_node": 8
+  },
+  "schedule": {
+    "timezone": "Asia/Shanghai",
+    "start_time": "08:00"
+  }
+}

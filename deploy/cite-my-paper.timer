@@ -1,0 +1,10 @@
+[Unit]
+Description=Start cite-my-paper daily at 08:00 Shanghai time
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Asia/Shanghai
+Persistent=true
+Unit=cite-my-paper.service
+
+[Install]
+WantedBy=timers.target
