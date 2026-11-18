@@ -654,7 +654,8 @@ def test_contact_affiliation_from_paper_not_context_dump(tmp_path):
         assert "Corresponding-author status unconfirmed" not in text
 
 
-def test_fresh_llm_bypasses_prior_generation_cache(tmp_path):
+def test_fresh_llm_bypasses_prior_generation_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("USTC_LLM_API_KEY", "fake-test-key")
     from pydantic import BaseModel
     from cite_my_paper.core import LLM
 
