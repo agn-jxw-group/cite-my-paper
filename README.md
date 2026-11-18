@@ -121,7 +121,7 @@ SMTP 默认 `mail.ustc.edu.cn:465`，验证 TLS 证书。`email.enabled=false` �
 
 ## 在 5860 上每日运行
 
-不需要 SSH 一直在线。以下使用用户级 systemd，默认代码放在 `~/cite-my-paper`：
+不需要 SSH 一直在线。以下使用用户级 systemd，本次安装路径为 `/ssd/astrosoft/repository/cite-my-paper`：
 
 1. 复制代码、`library/`、所需缓存和状态到服务器；不要复制本地 `.venv`，在服务器执行 `uv sync`。
 2. 将凭据文件放在 `~/.config/cite-my-paper/env`，权限 `600`；`EnvironmentFile` 使用 `KEY=value` 格式，不写 `export`。
@@ -203,3 +203,5 @@ LLM 单次请求默认 `llm.timeout_seconds=120` 秒；超时或传输失败会�
 Daily email contains 0–5 strong matches per direction, never a quota to fill. Defaults: `report.min_main_relevance=3`, `report.min_contact_value=2`. Main recommendations require an explicit `uncertain=false`, a specific scientific connection and a completed review for that direction. Legacy assessments without confidence flags remain in the attachment until reanalysed. Contact drafts additionally require contact value ≥2 on the same strong match and citation status `not_found`; unknown citations remain reading recommendations marked unverified. `selection-audit.json` records exclusion reasons. Broad discovery and full attachment coverage are unchanged.
 
 The production server path is `/ssd/astrosoft/repository/cite-my-paper`. A user systemd timer starts analysis at 08:00 Asia/Shanghai; mail follows after processing, not necessarily at 08:00. `Persistent=true` catches missed activations. Install dependencies using `uv sync --locked --extra dev --python /ssd/astrosoft/miniforge3/bin/python3`; local paper data and caches must be copied separately because they are intentionally excluded from Git.
+
+在已有全局变量的 5860 上，可在交互式 zsh 环境中运行 `.venv/bin/python deploy/install_user_service.py`，从当前 checkout 生成用户级 service/timer 和私有环境文件（含已有代理设置），不会输出凭据，也不会自动启用定时器。确认首次运行及邮件正常后，再执行 `systemctl --user enable --now cite-my-paper.timer`。
