@@ -332,3 +332,21 @@ def test_library_change_does_not_reanalyze_completed_old_history(tmp_path, monke
     screening.assert_not_called()
     reading.assert_not_called()
     assert Store(tmp_path).rows()[0]["context"] == "old-library"
+
+
+def test_truncated_model_output_is_not_repaired_as_complete_evidence(tmp_path, monkeypatch):
+    from cite_my_paper.science import CapsuleNotes
+
+    monkeypatch.setenv("USTC_LLM_API_KEY", "fake-test-key")
+    net = Mock()
+    net.request.return_value = Mock(
+        json=lambda: {
+            "choices": [{"message": {"content": '{"findings":["incomplete'}, "finish_reason": "length"}],
+            "usage": {"completion_tokens": 4000},
+        }
+    )
+    llm = LLM(Config(), tmp_path, net)
+    with pytest.raises(RuntimeError, match="truncated"):
+        llm.ask("Extract capsule", {"text": "scientific content"}, CapsuleNotes)
+    assert net.request.call_count == 1
+    assert net.request.call_args.kwargs["json"]["max_tokens"] == 4000

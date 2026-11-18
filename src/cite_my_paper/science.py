@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Literal
+from typing import Literal, Annotated
 from pathlib import Path
 
 from pydantic import BaseModel, Field, create_model, field_validator
@@ -57,6 +57,17 @@ class Notes(BaseModel):
     findings: list[str]
     evidence: list[Evidence]
     limitations: list[str]
+
+
+class CapsuleEvidence(Evidence):
+    quote: str = Field(max_length=220)
+    location: str = Field(max_length=300)
+
+
+class CapsuleNotes(BaseModel):
+    findings: list[Annotated[str, Field(max_length=500)]] = Field(min_length=1, max_length=8)
+    evidence: list[CapsuleEvidence] = Field(max_length=4)
+    limitations: list[Annotated[str, Field(max_length=300)]] = Field(max_length=3)
 
 
 class PairAnalysis(BaseModel):

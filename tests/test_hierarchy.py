@@ -117,7 +117,7 @@ class FakeLLM:
             if self.omit:
                 result["papers"][0]["matches"].pop()
                 self.omit = False
-        elif name == "Notes":
+        elif name == "CapsuleNotes":
             result = {"findings": ["A warm corona result"], "evidence": [], "limitations": []}
         elif name == "Analysis":
             result = {
@@ -184,7 +184,7 @@ def test_capsule_once_per_incoming_and_comparison_resume(tmp_path):
     result = work.review(paper(), full, cards, screened)
     assert result["level"] == "fulltext" and len(result["pairs"]) == 20
     assert len(llm.calls) == before + 1
-    assert sum(s == "Notes" for s, _ in llm.calls) == 1
+    assert sum(s == "CapsuleNotes" for s, _ in llm.calls) == 1
     assert all("FULL_BODY_SENTINEL" not in json.dumps(p) for s, p in llm.calls if s == "Analysis")
     assert all(p["citation"]["status"] == "unknown" for p in result["pairs"])
 

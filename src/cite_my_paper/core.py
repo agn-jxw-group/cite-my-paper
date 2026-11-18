@@ -347,7 +347,7 @@ class LLM:
                     "thinking": {"type": "enabled" if self.cfg.llm.thinking else "disabled"},
                     "max_tokens": 2400
                     if schema.__name__ in {"Notes", "Card"}
-                    else (4000 if schema.__name__ == "Analysis" else 6500),
+                    else (4000 if schema.__name__ in {"Analysis", "CapsuleNotes"} else 6500),
                 },
             )
             data = r.json()
@@ -362,6 +362,14 @@ class LLM:
             text = text.strip()
             if text.startswith("```"):
                 text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
+            if data["choices"][0].get("finish_reason") == "length":
+                save(
+                    self.root / "cache/invalid" / f"{cache_key}.json",
+                    {"purpose": purpose, "output": text, "finish": "length"},
+                )
+                raise RuntimeError(
+                    "Model output truncated at token limit; retained pending, not repaired from incomplete evidence"
+                )
             try:
                 result = schema.model_validate_json(text)
                 save(cache, result.model_dump())

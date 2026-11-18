@@ -7,7 +7,7 @@ import json
 from .core import PROMPT_VERSION, digest, save, utcnow
 from .hierarchy import route
 from .retrieval import RetrievalIndex
-from .science import Analysis, Notes, analysis_body, chunks, screen, verify_evidence
+from .science import Analysis, CapsuleNotes, analysis_body, chunks, screen, verify_evidence
 from .arxiv import check_citation
 from .references import read_references, fallback_reference
 
@@ -93,9 +93,12 @@ class Work:
                     "and limitations, including negative findings. Include exact short quotes and "
                     "section/character locations. For LRD X-rays retain observed/rest bands, redshift, "
                     "normalization, geometry and response/count/flux assumptions. Cover this whole "
-                    "portion, rather than selecting contributions for particular authored papers.",
+                    "portion, rather than selecting contributions for particular authored papers. "
+                    "Compress rather than copying paragraphs: at most 8 findings of at most 50 words each, "
+                    "4 evidence quotes under 220 characters each, and 3 short limitations. "
+                    "Keep the whole response under 650 words while preserving key numbers and assumptions.",
                     {"paper": {k: paper[k] for k in ("id", "title")}, **part},
-                    Notes,
+                    CapsuleNotes,
                 ).model_dump()
                 if not result["findings"]:
                     raise RuntimeError("Empty scientific capsule; extraction remains pending")
