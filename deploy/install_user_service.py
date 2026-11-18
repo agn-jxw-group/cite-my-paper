@@ -66,7 +66,13 @@ timer = (
 (units / "cite-my-paper.service").write_text(service)
 (units / "cite-my-paper.timer").write_text(timer)
 subprocess.run(
-    ["systemd-analyze", "verify", str(units / "cite-my-paper.service"), str(units / "cite-my-paper.timer")],
+    [
+        "systemd-analyze",
+        "--user",
+        "verify",
+        str(units / "cite-my-paper.service"),
+        str(units / "cite-my-paper.timer"),
+    ],
     check=True,
 )
 subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
