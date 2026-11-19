@@ -1,0 +1,125 @@
+from datetime import date
+import json
+from unittest.mock import Mock
+
+from cite_my_paper.core import Config, Network
+from cite_my_paper.reporting import report, build_message, digest_rows
+from cite_my_paper.usage import read_usage
+
+
+def paper(day):
+    return {
+        "paper": {
+            "id": day,
+            "title": "New paper",
+            "url": "https://arxiv.org/abs/x",
+            "published": day,
+            "updated": day,
+        },
+        "level": "fulltext",
+        "summary": "Saved analysis",
+        "directions": {"LRD": ["ours"]},
+        "pairs": [
+            {
+                "paper_id": "ours",
+                "relevance": 4,
+                "contact_value": 3,
+                "uncertain": False,
+                "connection_type": "direct_science",
+                "reason": "Specific physical connection.",
+                "citation_scenario": "Compare results",
+                "citation": {"status": "not_found"},
+                "evidence": [],
+                "limitations": [],
+            }
+        ],
+        "contacts": [],
+        "suggested_message": "",
+    }
+
+
+def run_meta():
+    return dict(
+        start="2026-11-18",
+        end="2026-11-18",
+        digest_date="2026-11-18",
+        daily=True,
+        created="",
+        discovered=2,
+        queued=2,
+        fulltext=2,
+        pending=0,
+        errors=0,
+        discovery_status="completed",
+        discovery_window={"start": "2026-11-15", "end": "2026-11-18"},
+    )
+
+
+def test_daily_recommendations_only_cover_digest_date_with_catchup_in_attachment(tmp_path):
+    run = run_meta()
+    old = paper("2026-11-17")
+    new = paper("2026-11-18")
+    assert digest_rows([old, new], run) == [new]
+    report(tmp_path, run, [old, new], Config())
+    selection = json.loads((tmp_path / "selections.json").read_text())
+    assert [r["id"] for r in selection["LRD"]] == ["2026-11-18"]
+    assert "Earlier-date catch-up results" in (tmp_path / "report.html").read_text()
+    name = json.loads((tmp_path / "report-artifacts.json").read_text())["attachment_filename"]
+    assert "2026-11-18" in name and (tmp_path / name).exists()
+    assert (
+        next(build_message("a@example.org", ["a@example.org"], tmp_path).iter_attachments()).get_filename()
+        == name
+    )
+
+
+def test_discovery_failure_never_claims_no_strong_matches(tmp_path):
+    run = run_meta()
+    run.update(discovery_status="failed", discovery_error="HTTP 429 from export.arxiv.org")
+    report(tmp_path, run, [paper("2026-11-18")], Config())
+    body = (tmp_path / "email.html").read_text()
+    assert "Discovery failed" in body and "HTTP 429" in body
+    assert "No strong matches today" not in body
+    assert not json.loads((tmp_path / "selections.json").read_text())["LRD"]
+    (tmp_path / "run.json").write_text(json.dumps(run))
+    assert build_message("a@example.org", ["a@example.org"], tmp_path)["Subject"].startswith("[INCOMPLETE]")
+
+
+def test_usage_uses_local_billing_date_and_preserves_repair_usage(tmp_path):
+    (tmp_path / "state").mkdir()
+    rows = [
+        {
+            "at": "2026-11-18T16:01:00+00:00",
+            "purpose": "Route abstract",
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 2,
+                "total_tokens": 12,
+                "completion_tokens_details": {"reasoning_tokens": 1},
+            },
+        },
+        {"at": "2026-11-18T15:59:00+00:00", "purpose": "Route abstract", "usage": {"total_tokens": 5}},
+    ]
+    (tmp_path / "state/usage.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    r = read_usage(tmp_path, date(2026, 11, 19), date(2026, 11, 19))
+    assert r["total_tokens"] == 12 and r["reasoning_tokens"] == 1 and r["responses"] == 1
+
+
+def test_arxiv_429_honors_retry_after_without_sixty_second_cap(tmp_path, monkeypatch):
+    import httpx
+    import cite_my_paper.core as core
+
+    sleeps = []
+    monkeypatch.setattr(core.time, "sleep", lambda n: sleeps.append(n))
+    net = Network(tmp_path)
+    net.client.request = Mock(
+        side_effect=[
+            httpx.Response(
+                429,
+                headers={"Retry-After": "120"},
+                request=httpx.Request("GET", "https://export.arxiv.org/api/query"),
+            ),
+            httpx.Response(200, request=httpx.Request("GET", "https://export.arxiv.org/api/query")),
+        ]
+    )
+    net.request("GET", "https://export.arxiv.org/api/query", arxiv=True)
+    assert 120 in sleeps

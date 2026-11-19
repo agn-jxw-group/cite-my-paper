@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from email.utils import parsedate_to_datetime
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -246,10 +247,21 @@ class Network:
                 else:
                     r = self.client.request(method, url, **kwargs)
                 if r.status_code in {429, 500, 502, 503, 504} and attempt < max_attempts - 1:
+                    base = 30 if arxiv and r.status_code == 429 else 3
+                    header = r.headers.get("Retry-After")
                     try:
-                        wait = min(60, max(3, float(r.headers.get("Retry-After", 3 * 2**attempt))))
+                        wait = max(base, float(header)) if header else base * 2**attempt
                     except ValueError:
-                        wait = 3 * 2**attempt
+                        try:
+                            retry_at = parsedate_to_datetime(header)
+                            wait = max(base, retry_at.timestamp() - time.time())
+                        except (ValueError, TypeError, OverflowError):
+                            wait = base * 2**attempt
+                    if wait > 300:
+                        # Defer instead of violating a long server-requested cooldown.
+                        raise RuntimeError(
+                            f"Rate limited by {httpx.URL(url).host}; retry deferred for {int(wait)} seconds"
+                        )
                     time.sleep(wait)
                     continue
                 r.raise_for_status()

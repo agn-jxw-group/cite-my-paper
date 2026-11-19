@@ -86,6 +86,29 @@ def run(
         execute(root, cfg, start=start, end=end, daily=daily, topic=topic, send=send_email, fresh=fresh)
 
 
+@app.command("usage")
+def usage_report(
+    date_: Annotated[str | None, typer.Option("--date")] = None,
+    from_: Annotated[str | None, typer.Option("--from")] = None,
+    to: Annotated[str | None, typer.Option("--to")] = None,
+    root: Path = Path("."),
+):
+    """Summarize recorded API tokens (all time, one day, or an inclusive date range)."""
+    from .usage import read_usage
+
+    if date_ and (from_ or to):
+        raise typer.BadParameter("Use --date or --from/--to")
+    try:
+        start = date.fromisoformat(date_ or from_) if date_ or from_ else None
+        end = date.fromisoformat(date_ or to) if date_ or to else None
+    except ValueError:
+        raise typer.BadParameter("Dates must be YYYY-MM-DD") from None
+    if start and end and start > end:
+        raise typer.BadParameter("--from must not exceed --to")
+    root, cfg = setup(root)
+    typer.echo(json.dumps(read_usage(root, start, end, cfg.schedule.timezone), indent=2))
+
+
 @app.command()
 def doctor(root: Path = Path("."), network: bool = False):
     """Inspect configuration without exposing secrets or sending mail."""

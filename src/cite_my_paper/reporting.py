@@ -6,6 +6,7 @@ import os
 import re
 import smtplib
 import ssl
+from datetime import date
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid, parseaddr
 from pathlib import Path
@@ -13,12 +14,35 @@ from pathlib import Path
 from jinja2 import Environment
 
 from .core import Config, Store, digest, save, utcnow
+from .arxiv import in_dates
+from .usage import summarize
 from .science import passes_screen
 from .references import fallback_reference
 from .policy import main_pairs, direction_complete, contact_pair, rejection_reasons
 
 TEMPLATE = (Path(__file__).parent / "templates/report.html").read_text()
 EMAIL_TEMPLATE = (Path(__file__).parent / "templates/email.html").read_text()
+
+
+def digest_rows(rows, run):
+    if run.get("discovery_status") == "failed":
+        return []
+    if not run.get("daily") or not run.get("digest_date"):
+        return rows
+    target = date.fromisoformat(run["digest_date"])
+    return [
+        r
+        for r in rows
+        if in_dates(
+            r["paper"], target, target, run.get("config", {}).get("arxiv", {}).get("include_revisions", True)
+        )
+    ]
+
+
+def dated_attachment_name(folder, run):
+    dates = run["start"] if run["start"] == run["end"] else run["start"] + "_to_" + run["end"]
+    stamp = re.sub(r"[^A-Za-z0-9_-]", "_", folder.name)
+    return "cite-my-paper_" + dates + "_" + stamp + ".html"
 
 
 def relevant(pair):
@@ -64,11 +88,19 @@ def signature(row):
 
 
 def report(folder: Path, run: dict, rows: list, cfg: Config):
+    run = {
+        **run,
+        "attachment_filename": dated_attachment_name(folder, run),
+        "usage_summary": summarize(run.get("usage", [])),
+    }
     rows = sorted(rows, key=rank_key, reverse=True)
     references = report_references(folder, run)
     save(folder / "authored-references.json", references)
 
-    selections = direction_selections(rows, cfg)
+    current_rows = digest_rows(rows, run)
+    selections = direction_selections(current_rows, cfg) if current_rows else {}
+    for direction in {d for row in rows for d in row.get("directions", {})}:
+        selections.setdefault(direction, [])
 
     def label(row, direction):
         return recommendation_label(row, direction, cfg)
@@ -100,21 +132,39 @@ def report(folder: Path, run: dict, rows: list, cfg: Config):
     if len(selections) > 1 and not any(r.get("directions") for r in rows):
         selections.pop("Legacy results (direction coverage unavailable)", None)
     top = list({r["paper"]["id"]: r for items in selections.values() for r in items}.values())
-    other = [r for r in rows if r not in top and any(relevant(p) for p in r["pairs"])]
+    catchup = (
+        [r for r in rows if r not in current_rows]
+        if run.get("daily") and run.get("discovery_status") != "failed"
+        else []
+    )
+    other = [r for r in rows if r not in top and r not in catchup and any(relevant(p) for p in r["pairs"])]
     pending = [
         r
         for r in rows
         if r not in top
         and r not in other
+        and r not in catchup
         and (r["level"] == "screening pending" or not r.get("coverage", {}).get("complete", True))
     ]
     other += pending
-    dismissed = [r for r in rows if r not in top and r not in other]
+    dismissed = [r for r in rows if r not in top and r not in other and r not in catchup]
     groups = [
         ("Selected paper details", top),
         ("Other relevant or pending papers", other),
         ("Excluded after review (audit)", dismissed),
     ]
+    if catchup:
+        groups.insert(2, ("Earlier-date catch-up results", catchup))
+    save(folder / "usage.json", run["usage_summary"])
+    save(
+        folder / "report-artifacts.json",
+        {
+            "attachment_filename": run["attachment_filename"],
+            "report": "report.html",
+            "email": "email.html",
+            "usage": "usage.json",
+        },
+    )
     save(
         folder / "selections.json",
         {
@@ -136,6 +186,7 @@ def report(folder: Path, run: dict, rows: list, cfg: Config):
         )
     )
     (folder / "report.html").write_text(rendered)
+    (folder / run["attachment_filename"]).write_text(rendered)
     lines = [
         f"# cite-my-paper {run['start']} — {run['end']}",
         "",
@@ -302,7 +353,11 @@ def render_email(folder, run, selections, cfg=None):
             {
                 "direction": direction,
                 "items": items,
-                "status": run.get("directions", {}).get(direction, {}).get("status", "ready"),
+                "status": "unavailable"
+                if run.get("discovery_status") == "failed"
+                else "no_papers"
+                if run.get("daily") and run.get("digest_discovered") == 0
+                else run.get("directions", {}).get(direction, {}).get("status", "ready"),
             }
         )
     html = (
@@ -332,9 +387,22 @@ def render_email(folder, run, selections, cfg=None):
             ]
         if not section["items"]:
             lines += [
-                "Direction paused." if section["status"] == "paused" else "No strong matches today.",
+                "Discovery unavailable; yesterday's papers were not checked."
+                if section["status"] == "unavailable"
+                else "Direction paused."
+                if section["status"] == "paused"
+                else "No strong matches today.",
                 "",
             ]
+    if run.get("discovery_status") == "failed":
+        lines.insert(
+            2,
+            "DISCOVERY FAILED: yesterday's papers were not successfully fetched. This is not a finding of no matches.",
+        )
+    lines += [
+        "Reported tokens this run: " + str(run["usage_summary"]["total_tokens"]),
+        run["usage_summary"]["note"],
+    ]
     (folder / "email.txt").write_text("\n".join(lines))
     save(folder / "email-summary.json", {"unique_papers": len(total), "sections": sections})
 
@@ -342,7 +410,11 @@ def render_email(folder, run, selections, cfg=None):
 def build_message(user, recipients, folder, *, test=False):
     """Build a reviewable MIME message without connecting to SMTP."""
     msg = EmailMessage()
-    msg["Subject"] = ("[TEST] " if test else "") + "cite-my-paper · arXiv research digest"
+    run_path = folder / "run.json"
+    run = json.loads(run_path.read_text()) if run_path.exists() else {}
+    prefix = "[TEST] " if test else "[INCOMPLETE] " if run.get("discovery_status") == "failed" else ""
+    dates = run.get("digest_date") or run.get("end", "")
+    msg["Subject"] = prefix + "cite-my-paper · arXiv research digest" + (" · " + dates if dates else "")
     msg["From"], msg["To"] = user, ", ".join(recipients)
     msg["Date"], msg["Message-ID"] = formatdate(localtime=True), make_msgid()
     if test:
@@ -353,9 +425,13 @@ def build_message(user, recipients, folder, *, test=False):
             raise RuntimeError("Compact email digest missing; regenerate the report before sending")
         msg.set_content((folder / "email.txt").read_text())
         msg.add_alternative((folder / "email.html").read_text(), subtype="html")
-        msg.add_attachment(
-            (folder / "report.html").read_text(), subtype="html", filename="cite-my-paper-full-report.html"
+        metadata = folder / "report-artifacts.json"
+        name = (
+            json.loads(metadata.read_text())["attachment_filename"]
+            if metadata.exists()
+            else "cite-my-paper-full-report.html"
         )
+        msg.add_attachment((folder / "report.html").read_text(), subtype="html", filename=name)
     return msg
 
 

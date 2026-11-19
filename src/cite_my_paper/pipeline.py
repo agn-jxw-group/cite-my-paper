@@ -5,9 +5,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .arxiv import discover, fulltext, matches_categories, expand_categories
+from .arxiv import discover, fulltext, matches_categories, expand_categories, in_dates
 from .core import PROMPT_VERSION, Config, LLM, Network, Store, digest, jsonl, save, utcnow
-from .reporting import report, send_mail, signature, direction_selections
+from .reporting import report, send_mail, signature, direction_selections, digest_rows
+from .usage import usage_by_stage
 from .policy import contact_pair, main_pairs
 from .science import draft_message, passes_screen
 from .hierarchy import sync_library
@@ -75,8 +76,10 @@ def execute(
     folder.mkdir(parents=True)
     run = {
         "created": utcnow(),
-        "start": str(start),
+        "start": str(end if daily else start),
         "end": str(end),
+        "digest_date": str(end) if daily else None,
+        "discovery_window": {"start": str(start), "end": str(end)},
         "date_basis": "UTC submission/update",
         "daily": daily,
         "fresh_analysis": fresh,
@@ -113,6 +116,10 @@ def execute(
     print(f"Discovering arXiv {start} through {end}", flush=True)
     try:
         found = discover(root, cfg, net, start, end)
+        run["discovery_status"] = "completed"
+        run["digest_discovered"] = (
+            sum(in_dates(p, end, end, cfg.arxiv.include_revisions) for p in found) if daily else len(found)
+        )
         for p in found:
             store.upsert(p)
         if daily:
@@ -121,6 +128,9 @@ def execute(
             store.set("discovery_scope", scope)
             store.set("discovered_until", str(end))
     except Exception as exc:
+        run["discovery_status"] = "failed"
+        run["digest_discovered"] = None
+        run["discovery_error"] = safe_error(exc)
         errors.append({"stage": "discovery", "error": safe_error(exc)})
         found = []
     jsonl(folder / "discovered.jsonl", found)
@@ -281,7 +291,7 @@ def execute(
         else:
             result["level"] = "screening pending"
         results.append(result)
-    selections = direction_selections(results, cfg)
+    selections = direction_selections(digest_rows(results, run), cfg)
     draft_rows = {}
     for direction, selected in selections.items():
         for row in selected:
@@ -374,38 +384,6 @@ def safe_error(exc):
     if isinstance(exc, (RuntimeError, ValueError)):
         return str(exc)[:300]
     return type(exc).__name__
-
-
-def usage_by_stage(records):
-    stages = {}
-    for record in records:
-        purpose = record["purpose"].lower()
-        prefixes = (
-            ("routing", ("route",)),
-            ("screening", ("screen",)),
-            ("extraction", ("read this scientific",)),
-            ("comparison", ("compare the reusable", "resolve these comparison")),
-            ("draft", ("write a concise collegial",)),
-            (
-                "library",
-                (
-                    "generate a short",
-                    "group every",
-                    "summarize this research",
-                    "read the entire authored",
-                    "extract",
-                    "build a concise",
-                ),
-            ),
-        )
-        stage = next((name for name, starts in prefixes if purpose.startswith(starts)), "other")
-        totals = stages.setdefault(
-            stage, {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-        )
-        totals["requests"] += 1
-        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
-            totals[key] += record.get("usage", {}).get(key, 0)
-    return stages
 
 
 def pending_for_direction(row, direction):

@@ -205,3 +205,19 @@ Daily email contains 0–5 strong matches per direction, never a quota to fill. 
 The production server path is `/ssd/astrosoft/repository/cite-my-paper`. A user systemd timer starts analysis at 08:00 Asia/Shanghai; mail follows after processing, not necessarily at 08:00. `Persistent=true` catches missed activations. Install dependencies using `uv sync --locked --extra dev --python /ssd/astrosoft/miniforge3/bin/python3`; local paper data and caches must be copied separately because they are intentionally excluded from Git.
 
 在已有全局变量的 5860 上，可在交互式 zsh 环境中运行 `.venv/bin/python deploy/install_user_service.py`，从当前 checkout 生成用户级 service/timer 和私有环境文件（含已有代理设置），不会输出凭据，也不会自动启用定时器。确认首次运行及邮件正常后，再执行 `systemctl --user enable --now cite-my-paper.timer`。
+
+## 日报日期、归档与用量
+
+`run --daily` 的邮件主列表只显示前一天 UTC 日期的新稿／修订稿。内部补查窗口和积压任务仍会处理，但不作为主列表的日期范围；旧日期结果单独保存在完整附件的 catch-up 部分。arXiv 抓取失败会显著标为 `Discovery failed`，邮件标题带 `[INCOMPLETE]`，不会表示“没有相关文章”，也不会推进发现水位。HTTP 429 会尊重服务器的 Retry-After；长时间限流会明确延后处理。
+
+每次运行的原始结果保存在 `output/runs/<run-id>/`，不自动清理；`report.html` 之外，还保存 `cite-my-paper_<论文日期>_<run-id>.html`，邮件附件使用这个带日期的名字。`report-artifacts.json` 列出文件名。
+
+每个报告的 `usage.json` 提供本次 token 汇总，完整 HTML 有用量区，邮件末尾显示总数。逐响应明细在 `state/usage.jsonl`。按实际 API 响应发生日（默认北京时间）查询：
+
+```bash
+.venv/bin/cite-my-paper usage --date 2026-11-19
+.venv/bin/cite-my-paper usage --from 2026-11-01 --to 2026-11-19
+.venv/bin/cite-my-paper usage
+```
+
+统计包括 JSON 修复；本地缓存命中不新增 API token。网络超时未返回 usage 的请求可能不在账本中，因此这些数字不是账户余额或金额。本地实验与 5860 各自保留账本，不会自动合并。
