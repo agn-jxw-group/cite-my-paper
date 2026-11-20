@@ -1,10 +1,11 @@
-"""Import an authored PDF through a self-hosted MinerU API."""
+"""Import an authored PDF through a local or cloud MinerU API."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -51,17 +52,26 @@ def import_pdf(root, cfg, pdf, direction, *, name=None, metadata=None, api_url=N
         "return_content_list": "true",
         "response_format_zip": "false",
     }
+    cloud = not api_url and (
+        cfg.mineru.provider == "cloud"
+        or (cfg.mineru.provider == "auto" and bool(os.environ.get(cfg.mineru.api_key_env)))
+    )
     try:
-        with (
-            httpx.Client(trust_env=False, timeout=cfg.mineru.timeout_seconds) as client,
-            pdf.open("rb") as source,
-        ):
-            response = client.post(url, data=form, files={"files": (pdf.name, source, "application/pdf")})
-            response.raise_for_status()
-            data = response.json()
+        if cloud:
+            from .mineru_cloud import convert_cloud
+
+            data = convert_cloud(pdf, cfg.mineru)
+        else:
+            with (
+                httpx.Client(trust_env=cfg.mineru.use_proxy, timeout=cfg.mineru.timeout_seconds) as client,
+                pdf.open("rb") as source,
+            ):
+                response = client.post(url, data=form, files={"files": (pdf.name, source, "application/pdf")})
+                response.raise_for_status()
+                data = response.json()
     except httpx.HTTPError as exc:
         raise RuntimeError(
-            f"MinerU conversion failed ({type(exc).__name__}); check mineru.api_url and service logs"
+            f"MinerU conversion failed ({type(exc).__name__}); check MinerU settings and connectivity"
         ) from None
     if not isinstance(data, dict):
         raise ValueError("MinerU returned an invalid response")
@@ -95,6 +105,8 @@ def import_pdf(root, cfg, pdf, direction, *, name=None, metadata=None, api_url=N
             image.parent.mkdir(parents=True, exist_ok=True)
             image.write_bytes(base64.b64decode(payload, validate=True))
         (staged / "paper.md").write_text(md, encoding="utf-8")
+        if cloud:
+            (staged / "mineru-result.zip").write_bytes(data["_archive"])
         shutil.copy2(pdf, staged / "source.pdf")
         heading = re.search(r"^#\s+(.+)$", md, re.MULTILINE)
         meta.setdefault("title", heading.group(1).strip() if heading else pdf.stem)
@@ -105,7 +117,9 @@ def import_pdf(root, cfg, pdf, direction, *, name=None, metadata=None, api_url=N
             staged / "import.json",
             {
                 "provider": "MinerU",
-                "backend": cfg.mineru.backend,
+                "mode": "cloud" if cloud else "local",
+                "backend": cfg.mineru.model_version if cloud else cfg.mineru.backend,
+                "batch_id": data.get("batch_id"),
                 "imported": utcnow(),
                 "source_filename": pdf.name,
                 "source_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(),

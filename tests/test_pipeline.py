@@ -124,8 +124,8 @@ def test_cli_exclusive_dates():
 
 
 def test_mail_only_configured_recipients(tmp_path, monkeypatch):
-    monkeypatch.setenv("USTC_MAIL", "owner@example.org")
-    monkeypatch.setenv("USTC_MAIL_SMTP_PASSWORD", "not-a-real-password")
+    monkeypatch.setenv("CMP_MAIL", "owner@example.org")
+    monkeypatch.setenv("CMP_MAIL_SMTP_PASSWORD", "not-a-real-password")
     (tmp_path / "report.html").write_text("Author: outsider@example.org")
     (tmp_path / "report.md").write_text("Author: outsider@example.org")
     (tmp_path / "email.html").write_text("<p>Compact digest</p>")
@@ -145,8 +145,8 @@ def test_mail_only_configured_recipients(tmp_path, monkeypatch):
 
 
 def test_mail_uncertain_no_resend(tmp_path, monkeypatch):
-    monkeypatch.setenv("USTC_MAIL", "owner@example.org")
-    monkeypatch.setenv("USTC_MAIL_SMTP_PASSWORD", "password")
+    monkeypatch.setenv("CMP_MAIL", "owner@example.org")
+    monkeypatch.setenv("CMP_MAIL_SMTP_PASSWORD", "password")
     (tmp_path / "report.html").write_text("test")
     (tmp_path / "report.md").write_text("test")
     (tmp_path / "email.html").write_text("<p>Compact digest</p>")
@@ -252,8 +252,8 @@ def test_invalid_mailto_filtered_and_author_association():
 def test_config_recipient_header_injection(monkeypatch):
     from cite_my_paper.reporting import mail_settings
 
-    monkeypatch.setenv("USTC_MAIL", "owner@example.org\nBcc: other@example.org")
-    monkeypatch.setenv("USTC_MAIL_SMTP_PASSWORD", "password")
+    monkeypatch.setenv("CMP_MAIL", "owner@example.org\nBcc: other@example.org")
+    monkeypatch.setenv("CMP_MAIL_SMTP_PASSWORD", "password")
     with pytest.raises(RuntimeError):
         mail_settings(Config())
 
@@ -655,7 +655,7 @@ def test_contact_affiliation_from_paper_not_context_dump(tmp_path):
 
 
 def test_fresh_llm_bypasses_prior_generation_cache(tmp_path, monkeypatch):
-    monkeypatch.setenv("USTC_LLM_API_KEY", "fake-test-key")
+    monkeypatch.setenv("CMP_LLM_API_KEY", "fake-test-key")
     from pydantic import BaseModel
     from cite_my_paper.core import LLM
 

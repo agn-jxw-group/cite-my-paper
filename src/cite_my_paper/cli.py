@@ -41,7 +41,7 @@ def ingest(
     build: bool = False,
     root: Path = Path("."),
 ):
-    """Convert an authored PDF with MinerU and add it to the selected library direction."""
+    """Convert an authored PDF with local/cloud MinerU and archive it in a library direction."""
     from .ingest import import_pdf
 
     root, cfg = setup(root)
@@ -149,6 +149,7 @@ def doctor(root: Path = Path("."), network: bool = False):
         "root": str(root),
         "arxiv_categories": cfg.arxiv.categories,
         "arxiv_use_proxy": cfg.arxiv.use_proxy,
+        "mineru_provider": cfg.mineru.provider,
         "llm_workers": cfg.llm.workers,
         "requests_per_minute": cfg.llm.requests_per_minute,
         "thinking": cfg.llm.thinking,
@@ -158,7 +159,12 @@ def doctor(root: Path = Path("."), network: bool = False):
         ],
         "variables_present": {
             v: bool(os.environ.get(v))
-            for v in [cfg.llm.api_key_env, cfg.email.username_env, cfg.email.password_env]
+            for v in [
+                cfg.llm.api_key_env,
+                cfg.email.username_env,
+                cfg.email.password_env,
+                cfg.mineru.api_key_env,
+            ]
         },
         "library_papers": len(list((root / cfg.library.root).glob("*/*/paper.md"))),
         "topics": sorted(p.name for p in (root / cfg.library.root).glob("*") if p.is_dir()),

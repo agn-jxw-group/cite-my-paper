@@ -3,7 +3,7 @@
   "llm": {
     "base_url": "https://api.llm.ustc.edu.cn/v1",
     "model": "deepseek-flash",
-    "api_key_env": "USTC_LLM_API_KEY",
+    "api_key_env": "CMP_LLM_API_KEY",
     "batch_size": 16,
     "workers": 3,
     "requests_per_minute": 18
@@ -22,8 +22,8 @@
     "smtp_host": "mail.ustc.edu.cn",
     "smtp_port": 465,
     "transport": "ssl",
-    "username_env": "USTC_MAIL",
-    "password_env": "USTC_MAIL_SMTP_PASSWORD",
+    "username_env": "CMP_MAIL",
+    "password_env": "CMP_MAIL_SMTP_PASSWORD",
     "allowed_recipients": []
   },
   "report": {
@@ -49,6 +49,10 @@
     "api_url": "http://localhost:8000",
     "backend": "pipeline",
     "language": "en",
-    "timeout_seconds": 600
+    "timeout_seconds": 600,
+    "provider": "auto",
+    "api_key_env": "MINERU_API_KEY",
+    "cloud_url": "https://mineru.net/api/v4",
+    "model_version": "vlm"
   }
 }

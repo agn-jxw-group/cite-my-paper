@@ -22,6 +22,7 @@ if missing:
 ZoneInfo(cfg.schedule.timezone)
 time.fromisoformat(cfg.schedule.start_time)
 names = required + [
+    cfg.mineru.api_key_env,
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",

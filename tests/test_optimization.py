@@ -103,7 +103,7 @@ def test_schema_retry_repairs_small_output_not_full_paper(tmp_path, monkeypatch)
     class Answer(BaseModel):
         value: int
 
-    monkeypatch.setenv("USTC_LLM_API_KEY", "fake-test-key")
+    monkeypatch.setenv("CMP_LLM_API_KEY", "fake-test-key")
     net = Mock()
     net.request.side_effect = [
         Mock(
@@ -337,7 +337,7 @@ def test_library_change_does_not_reanalyze_completed_old_history(tmp_path, monke
 def test_truncated_model_output_is_not_repaired_as_complete_evidence(tmp_path, monkeypatch):
     from cite_my_paper.science import CapsuleNotes
 
-    monkeypatch.setenv("USTC_LLM_API_KEY", "fake-test-key")
+    monkeypatch.setenv("CMP_LLM_API_KEY", "fake-test-key")
     net = Mock()
     net.request.return_value = Mock(
         json=lambda: {

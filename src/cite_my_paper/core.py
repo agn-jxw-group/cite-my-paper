@@ -66,7 +66,7 @@ class ArxivConfig(Strict):
 class LLMConfig(Strict):
     base_url: str = "https://api.llm.ustc.edu.cn/v1"
     model: str = "deepseek-flash"
-    api_key_env: str = "USTC_LLM_API_KEY"
+    api_key_env: str = "CMP_LLM_API_KEY"
     chunk_chars: int = Field(default=24000, ge=4000, le=60000)
     batch_size: int = Field(default=16, ge=1, le=32)
     workers: int = Field(default=3, ge=1, le=8)
@@ -94,8 +94,8 @@ class EmailConfig(Strict):
     smtp_host: str = "mail.ustc.edu.cn"
     smtp_port: int = 465
     transport: str = "ssl"
-    username_env: str = "USTC_MAIL"
-    password_env: str = "USTC_MAIL_SMTP_PASSWORD"
+    username_env: str = "CMP_MAIL"
+    password_env: str = "CMP_MAIL_SMTP_PASSWORD"
 
 
 class ReportConfig(Strict):
@@ -116,9 +116,14 @@ class Schedule(Strict):
 
 
 class MinerUConfig(Strict):
+    provider: Literal["auto", "cloud", "local"] = "auto"
+    api_key_env: str = "MINERU_API_KEY"
+    cloud_url: str = "https://mineru.net/api/v4"
+    model_version: Literal["pipeline", "vlm"] = "vlm"
     api_url: str = "http://localhost:8000"
     backend: str = "pipeline"
     language: str = "en"
+    use_proxy: bool = False
     timeout_seconds: float = Field(default=600, ge=10)
 
 

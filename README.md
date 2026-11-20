@@ -48,9 +48,10 @@ Run the commands in this guide from the `cite-my-paper` directory.
 Open `.env` in a text editor and fill in:
 
 ```dotenv
-USTC_LLM_API_KEY=your-api-key
-USTC_MAIL=your-address@mail.ustc.edu.cn
-USTC_MAIL_SMTP_PASSWORD=your-mail-client-password
+CMP_LLM_API_KEY=your-api-key
+CMP_MAIL=your-address@mail.ustc.edu.cn
+CMP_MAIL_SMTP_PASSWORD=your-mail-client-password
+MINERU_API_KEY=your-mineru-api-token
 ```
 
 For USTC mail, use the client-specific password provided by the mailbox security settings. Sending uses SMTP; you do not need to configure IMAP. Mail credentials can be left until you are ready to send email. Variables already exported in your shell take precedence over `.env`.
@@ -77,7 +78,7 @@ Edit `config.local.json`. The supplied example selects:
 | `llm.thinking` | `false` | Disable extended reasoning by default |
 | `report.max_contact_recommendations` | `5` | Default maximum recommendations per direction |
 | `report.per_direction` | `{"LRD": 5, "accretion-disk": 5}` | Optional limits for individual directions |
-| `email.allowed_recipients` | `[]` | Empty means send to `USTC_MAIL`; otherwise use this list |
+| `email.allowed_recipients` | `[]` | Empty means send to `CMP_MAIL`; otherwise use this list |
 
 Use an exact model ID returned by `doctor --network`. The application calls the configured API for scientific analysis; it does not require a running Codex session. To use a different provider, update the endpoint, model, and `llm.api_key_env`.
 
@@ -127,11 +128,16 @@ uv run cite-my-paper library ingest /path/to/paper.pdf \
 
 The importer saves `paper.md`, `images/` (when returned), `source.pdf`, `meta.json`, `content_list.json` (when returned), and an `import.json` conversion record. Without `--build`, the next analysis run will generate its contribution card automatically.
 
-This requires a running [MinerU API service](https://github.com/opendatalab/MinerU), with its `/file_parse` endpoint. It does not require ScholarAIO or a MinerU installation in cite-my-paper's Python environment. Point to your existing service in `config.local.json`:
+With `MINERU_API_KEY` set, the default `auto` provider uses the [MinerU cloud API](https://mineru.net/apiManage/docs): it uploads your PDF, waits for parsing, and downloads the Markdown and images. No local MinerU server or ScholarAIO installation is needed. The original result ZIP is also saved as `mineru-result.zip`.
+
+You can configure the provider in `config.local.json`:
 
 ```json
 {
   "mineru": {
+    "provider": "auto",
+    "api_key_env": "MINERU_API_KEY",
+    "model_version": "vlm",
     "api_url": "http://localhost:8000",
     "backend": "pipeline",
     "language": "en",
@@ -140,7 +146,7 @@ This requires a running [MinerU API service](https://github.com/opendatalab/Mine
 }
 ```
 
-Add this section to your configuration. You can override the address for one import using `--api-url http://your-server:8000`, and supply paper metadata using `--metadata /path/to/meta.json`. MinerU connections use the specified address directly. PDF conversion does not use the USTC LLM API; `--build` does.
+Add this section to your configuration. To use a self-hosted service, set `provider` to `local` or pass `--api-url http://your-server:8000` for one import. Without a key, `auto` uses the local service at `api_url`. Supply paper metadata with `--metadata /path/to/meta.json`. MinerU connects directly by default; `mineru.use_proxy=true` enables environment proxies. PDF conversion does not use your LLM API; `--build` does.
 
 ### Add metadata
 
