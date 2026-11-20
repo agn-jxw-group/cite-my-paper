@@ -110,7 +110,7 @@ def test_arxiv_429_honors_retry_after_without_sixty_second_cap(tmp_path, monkeyp
 
     sleeps = []
     monkeypatch.setattr(core.time, "sleep", lambda n: sleeps.append(n))
-    net = Network(tmp_path)
+    net = Network(tmp_path, arxiv_use_proxy=True)
     net.client.request = Mock(
         side_effect=[
             httpx.Response(
@@ -123,3 +123,26 @@ def test_arxiv_429_honors_retry_after_without_sixty_second_cap(tmp_path, monkeyp
     )
     net.request("GET", "https://export.arxiv.org/api/query", arxiv=True)
     assert 120 in sleeps
+
+
+def test_arxiv_proxy_switch_is_independent_of_llm(tmp_path, monkeypatch):
+    import httpx
+    import cite_my_paper.core as core
+
+    original = httpx.Client
+    routes = []
+
+    def client(**kwargs):
+        routes.append(kwargs.get("trust_env", True))
+        return original(
+            **kwargs, transport=httpx.MockTransport(lambda request: httpx.Response(200, request=request))
+        )
+
+    monkeypatch.setattr(core.httpx, "Client", client)
+    net = Network(tmp_path)
+    net.request("GET", "https://export.arxiv.org/api/query", arxiv=True)
+    assert routes[-1] is False
+    net = Network(tmp_path, arxiv_use_proxy=True)
+    net.request("GET", "https://export.arxiv.org/api/query", arxiv=True)
+    assert routes[-1] is True
+    assert Config().arxiv.use_proxy is False

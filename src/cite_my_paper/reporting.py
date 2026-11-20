@@ -414,7 +414,9 @@ def build_message(user, recipients, folder, *, test=False):
     run = json.loads(run_path.read_text()) if run_path.exists() else {}
     prefix = "[TEST] " if test else "[INCOMPLETE] " if run.get("discovery_status") == "failed" else ""
     dates = run.get("digest_date") or run.get("end", "")
-    msg["Subject"] = prefix + "cite-my-paper · arXiv research digest" + (" · " + dates if dates else "")
+    if not run.get("digest_date") and run.get("start") and run["start"] != dates:
+        dates = run["start"] + " to " + dates
+    msg["Subject"] = prefix + "[cite-my-paper] arXiv" + (" | " + dates + " (UTC)" if dates else "")
     msg["From"], msg["To"] = user, ", ".join(recipients)
     msg["Date"], msg["Message-ID"] = formatdate(localtime=True), make_msgid()
     if test:

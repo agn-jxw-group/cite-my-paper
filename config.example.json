@@ -9,6 +9,7 @@
     "requests_per_minute": 18
   },
   "arxiv": {
+    "use_proxy": false,
     "categories": [
       "astro-ph.GA",
       "astro-ph.HE",
@@ -43,5 +44,11 @@
   "schedule": {
     "timezone": "Asia/Shanghai",
     "start_time": "08:00"
+  },
+  "mineru": {
+    "api_url": "http://localhost:8000",
+    "backend": "pipeline",
+    "language": "en",
+    "timeout_seconds": 600
   }
 }

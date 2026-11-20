@@ -89,7 +89,7 @@ def execute(
     }
     save(folder / "run.json", {**run, "status": "running"})
     errors = []
-    net = Network(root, cfg.arxiv.delay_seconds)
+    net = Network(root, cfg.arxiv.delay_seconds, arxiv_use_proxy=cfg.arxiv.use_proxy)
     llm = LLM(cfg, root, net, fresh=fresh)
     cards, snapshots, statuses = sync_library(root, cfg, llm, topic)
     llm.resolve()

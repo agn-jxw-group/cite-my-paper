@@ -29,13 +29,43 @@ def setup(root):
     return root, cfg
 
 
+@library.command("ingest")
+def ingest(
+    pdf: Path,
+    direction: Annotated[
+        str, typer.Option("--library", "--topic", help="Target research direction, e.g. LRD.")
+    ],
+    name: str | None = None,
+    metadata: Path | None = None,
+    api_url: str | None = None,
+    build: bool = False,
+    root: Path = Path("."),
+):
+    """Convert an authored PDF with MinerU and add it to the selected library direction."""
+    from .ingest import import_pdf
+
+    root, cfg = setup(root)
+    with lock(root):
+        target = import_pdf(root, cfg, pdf, direction, name=name, metadata=metadata, api_url=api_url)
+        typer.echo("Imported paper: " + str(target))
+        if build:
+            _, _, statuses = sync_library(
+                root, cfg, LLM(cfg, root, Network(root, arxiv_use_proxy=cfg.arxiv.use_proxy))
+            )
+            if any(s["status"] == "paused" for s in statuses.values()):
+                typer.echo("Paper imported; contribution-card build needs retry with library build.")
+                raise typer.Exit(1)
+        else:
+            typer.echo("Run library build, or let the next analysis update contribution cards.")
+
+
 @library.command("build")
 def build(root: Path = Path("."), topic: str | None = None, fresh: bool = False):
     """Build/update contribution cards from local Markdown papers."""
     root, cfg = setup(root)
     with lock(root):
         cards, snapshots, statuses = sync_library(
-            root, cfg, LLM(cfg, root, Network(root), fresh=fresh), topic
+            root, cfg, LLM(cfg, root, Network(root, arxiv_use_proxy=cfg.arxiv.use_proxy), fresh=fresh), topic
         )
     typer.echo(f"Synced {len(cards)} cards and {len(snapshots)} directions")
     typer.echo(json.dumps(statuses, indent=2))
@@ -50,7 +80,9 @@ def translate(root: Path = Path(".")):
 
     root, cfg = setup(root)
     with lock(root):
-        records = translate_cards(root, cfg, LLM(cfg, root, Network(root)))
+        records = translate_cards(
+            root, cfg, LLM(cfg, root, Network(root, arxiv_use_proxy=cfg.arxiv.use_proxy))
+        )
     typer.echo(f"Translated {len(records)} contribution cards to English")
 
 
@@ -116,6 +148,7 @@ def doctor(root: Path = Path("."), network: bool = False):
     result = {
         "root": str(root),
         "arxiv_categories": cfg.arxiv.categories,
+        "arxiv_use_proxy": cfg.arxiv.use_proxy,
         "llm_workers": cfg.llm.workers,
         "requests_per_minute": cfg.llm.requests_per_minute,
         "thinking": cfg.llm.thinking,
@@ -128,7 +161,7 @@ def doctor(root: Path = Path("."), network: bool = False):
             for v in [cfg.llm.api_key_env, cfg.email.username_env, cfg.email.password_env]
         },
         "library_papers": len(list((root / cfg.library.root).glob("*/*/paper.md"))),
-        "topics": sorted(p.name for p in (root / cfg.library.root).iterdir() if p.is_dir()),
+        "topics": sorted(p.name for p in (root / cfg.library.root).glob("*") if p.is_dir()),
         "dotenv_private": not (root / ".env").exists() or ((root / ".env").stat().st_mode & 0o077) == 0,
     }
     try:
@@ -138,7 +171,7 @@ def doctor(root: Path = Path("."), network: bool = False):
         result["mail_config"] = "incomplete"
     if network:
         with lock(root):
-            net = Network(root)
+            net = Network(root, arxiv_use_proxy=cfg.arxiv.use_proxy)
             llm = LLM(cfg, root, net)
             result["available_models"] = llm.models()
             result["selected_model"] = llm.resolve()

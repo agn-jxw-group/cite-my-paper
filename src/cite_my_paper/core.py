@@ -54,6 +54,7 @@ class LibraryConfig(Strict):
 
 
 class ArxivConfig(Strict):
+    use_proxy: bool = False
     categories: list[str] = Field(default_factory=lambda: ["astro-ph.*"])
     date_basis: Literal["utc_submission_update"] = "utc_submission_update"
     include_revisions: bool = True
@@ -114,6 +115,13 @@ class Schedule(Strict):
     start_time: str = "08:00"
 
 
+class MinerUConfig(Strict):
+    api_url: str = "http://localhost:8000"
+    backend: str = "pipeline"
+    language: str = "en"
+    timeout_seconds: float = Field(default=600, ge=10)
+
+
 class Config(Strict):
     schema_version: int = 1
     library: LibraryConfig = Field(default_factory=LibraryConfig)
@@ -124,6 +132,7 @@ class Config(Strict):
     report: ReportConfig = Field(default_factory=ReportConfig)
     limits: Limits = Field(default_factory=Limits)
     schedule: Schedule = Field(default_factory=Schedule)
+    mineru: MinerUConfig = Field(default_factory=MinerUConfig)
 
 
 def load_config(root: Path) -> Config:
@@ -197,8 +206,9 @@ class Store:
 
 
 class Network:
-    def __init__(self, root: Path, delay=3.1):
+    def __init__(self, root: Path, delay=3.1, *, arxiv_use_proxy=False):
         self.root, self.delay = root, delay
+        self.arxiv_use_proxy = arxiv_use_proxy
         self.client = httpx.Client(
             timeout=httpx.Timeout(60, read=180),
             follow_redirects=True,
@@ -228,6 +238,8 @@ class Network:
         total_timeout=None,
         **kwargs,
     ):
+        if arxiv:
+            direct = not self.arxiv_use_proxy
         for attempt in range(max_attempts):
             if before_attempt:
                 before_attempt()
