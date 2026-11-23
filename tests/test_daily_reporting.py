@@ -121,8 +121,15 @@ def test_arxiv_429_honors_retry_after_without_sixty_second_cap(tmp_path, monkeyp
             httpx.Response(200, request=httpx.Request("GET", "https://export.arxiv.org/api/query")),
         ]
     )
-    net.request("GET", "https://export.arxiv.org/api/query", arxiv=True)
-    assert 120 in sleeps
+    import pytest
+
+    with pytest.raises(RuntimeError, match="429"):
+        net.request("GET", "https://export.arxiv.org/api/query", arxiv=True)
+    assert net.client.request.call_count == 1
+    with pytest.raises(RuntimeError, match="cooldown"):
+        net.request("GET", "https://export.arxiv.org/api/query", arxiv=True)
+    assert net.client.request.call_count == 1
+    assert (tmp_path / "state/arxiv-requests.jsonl").exists()
 
 
 def test_arxiv_proxy_switch_is_independent_of_llm(tmp_path, monkeypatch):

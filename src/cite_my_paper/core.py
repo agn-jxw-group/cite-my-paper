@@ -54,6 +54,8 @@ class LibraryConfig(Strict):
 
 
 class ArxivConfig(Strict):
+    discovery_attempts: int = Field(default=3, ge=1, le=6)
+    retry_delay_seconds: int = Field(default=1800, ge=60)
     use_proxy: bool = False
     categories: list[str] = Field(default_factory=lambda: ["astro-ph.*"])
     date_basis: Literal["utc_submission_update"] = "utc_submission_update"
@@ -245,6 +247,13 @@ class Network:
     ):
         if arxiv:
             direct = not self.arxiv_use_proxy
+        cooldown = self.root / "state/arxiv-cooldown.json"
+        if arxiv and cooldown.exists():
+            until = json.loads(cooldown.read_text())["until"]
+            if until > time.time():
+                raise RuntimeError(
+                    f"arXiv cooldown active until {datetime.fromtimestamp(until, timezone.utc).isoformat()}"
+                )
         for attempt in range(max_attempts):
             if before_attempt:
                 before_attempt()
@@ -253,16 +262,50 @@ class Network:
                 last = json.loads(marker.read_text()) if marker.exists() else 0
                 time.sleep(max(0, self.delay - (time.time() - last)))
                 save(marker, time.time())
+            started = time.monotonic()
             try:
                 if total_timeout is not None:
                     r = self._bounded_request(method, url, direct, total_timeout, kwargs)
                 elif direct:
                     with httpx.Client(
-                        timeout=httpx.Timeout(60, read=180), trust_env=False, follow_redirects=True
+                        timeout=httpx.Timeout(60, read=180),
+                        trust_env=False,
+                        follow_redirects=True,
+                        headers={"User-Agent": "cite-my-paper/0.1 research-monitor"},
                     ) as client:
                         r = client.request(method, url, **kwargs)
                 else:
                     r = self.client.request(method, url, **kwargs)
+                if arxiv:
+                    record = {
+                        "at": utcnow(),
+                        "url": str(r.request.url),
+                        "status": r.status_code,
+                        "seconds": round(time.monotonic() - started, 3),
+                        "direct": direct,
+                        "headers": {
+                            k: v
+                            for k, v in r.headers.items()
+                            if k.lower() in {"retry-after", "server", "date", "x-cache", "via"}
+                        },
+                    }
+                    if r.status_code >= 400:
+                        record["body"] = r.text[:200]
+                    log = self.root / "state/arxiv-requests.jsonl"
+                    log.parent.mkdir(parents=True, exist_ok=True)
+                    with log.open("a") as stream:
+                        stream.write(json.dumps(record) + "\n")
+                    if r.status_code == 429:
+                        header = r.headers.get("Retry-After", "")
+                        try:
+                            delay = float(header)
+                        except ValueError:
+                            try:
+                                delay = parsedate_to_datetime(header).timestamp() - time.time()
+                            except (ValueError, TypeError, OverflowError):
+                                delay = 1800
+                        save(cooldown, {"until": time.time() + max(1800, delay)})
+                        raise RuntimeError("HTTP 429 from arXiv; discovery deferred for cooldown")
                 if r.status_code in {429, 500, 502, 503, 504} and attempt < max_attempts - 1:
                     base = 30 if arxiv and r.status_code == 429 else 3
                     header = r.headers.get("Retry-After")

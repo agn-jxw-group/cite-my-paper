@@ -381,3 +381,22 @@ uv run ruff format --check src tests
 ```
 
 Tests use mocked services and do not send email or call a live LLM.
+
+### Recovery from arXiv rate limits
+
+On HTTP 429, the application records a persistent cooldown (at least 30 minutes,
+longer if requested by `Retry-After`) and stops further arXiv requests during that
+period. Discovery retries up to three times, retaining the original date window
+and already downloaded pages. The email is sent after recovery succeeds or the
+last attempt fails, rather than after each attempt.
+
+Configure `arxiv.discovery_attempts` (default `3`) and
+`arxiv.retry_delay_seconds` (default `1800`) to adjust this behavior. A rate-limited
+run can therefore deliver later than usual. Failed discovery never advances the
+successful discovery date, so later daily runs catch up automatically.
+
+Request status, elapsed time, route, and selected response headers are recorded in
+`state/arxiv-requests.jsonl`; the cooldown deadline is in
+`state/arxiv-cooldown.json`. No API keys or mail credentials are written there.
+Successful discovery pages are stored under `cache/discovery-pages/` for the UTC
+day. These measures reduce repeated work; they cannot guarantee upstream availability.

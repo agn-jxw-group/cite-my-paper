@@ -115,7 +115,9 @@ def execute(
     )
     print(f"Discovering arXiv {start} through {end}", flush=True)
     try:
-        found = discover(root, cfg, net, start, end)
+        from .discovery_retry import discover_with_retry
+
+        found = discover_with_retry(root, cfg, net, start, end, discover_fn=discover)
         run["discovery_status"] = "completed"
         run["digest_discovered"] = (
             sum(in_dates(p, end, end, cfg.arxiv.include_revisions) for p in found) if daily else len(found)

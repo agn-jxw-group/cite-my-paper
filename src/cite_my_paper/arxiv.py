@@ -72,19 +72,32 @@ def discover(root: Path, cfg: Config, net: Network, start: date, end: date):
     for search_query, revision_scan in queries:
         offset = 0
         while True:
-            r = net.request(
-                "GET",
-                "https://export.arxiv.org/api/query",
-                arxiv=True,
-                params={
-                    "search_query": search_query,
-                    "start": offset,
-                    "max_results": 200,
-                    "sortBy": "lastUpdatedDate",
-                    "sortOrder": "descending",
-                },
+            page_cache = (
+                root
+                / "cache/discovery-pages"
+                / (
+                    digest([search_query, offset, 200, datetime.now(timezone.utc).date().isoformat()])
+                    + ".json"
+                )
             )
-            page, total = parse_atom(r.text)
+            if page_cache.exists():
+                cached = json.loads(page_cache.read_text())
+                page, total = cached["page"], cached["total"]
+            else:
+                r = net.request(
+                    "GET",
+                    "https://export.arxiv.org/api/query",
+                    arxiv=True,
+                    params={
+                        "search_query": search_query,
+                        "start": offset,
+                        "max_results": 200,
+                        "sortBy": "lastUpdatedDate",
+                        "sortOrder": "descending",
+                    },
+                )
+                page, total = parse_atom(r.text)
+                save(page_cache, {"page": page, "total": total})
             if not page and offset < total:
                 raise RuntimeError("Incomplete arXiv pagination; discovery watermark not advanced")
             for paper in page:
