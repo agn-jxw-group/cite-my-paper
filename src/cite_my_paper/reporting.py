@@ -66,7 +66,12 @@ def direction_selections(rows, cfg):
         eligible = [r for r in rows if direction_complete(r, direction) and report_pairs(r, direction, cfg)]
         limit = cfg.report.per_direction.get(direction, cfg.report.max_contact_recommendations)
         result[direction] = sorted(
-            eligible, key=lambda r: rank_key(r, direction if r.get("directions") else None), reverse=True
+            eligible,
+            key=lambda row: max(
+                (p["relevance"], p["contact_value"], row["paper"]["updated"])
+                for p in report_pairs(row, direction, cfg)
+            ),
+            reverse=True,
         )[:limit]
     return result
 
@@ -74,8 +79,10 @@ def direction_selections(rows, cfg):
 def recommendation_label(row, direction, cfg=None):
     cfg = cfg or Config()
     pairs = main_pairs(row, direction, cfg)
-    if not pairs and report_pairs(row, direction, cfg):
-        return "Reading interest · evidence limited"
+    if not pairs:
+        pairs = report_pairs(row, direction, cfg)
+        if any(p.get("uncertain") or p.get("source_check_limited") for p in pairs):
+            return "Reading interest · evidence limited"
     if any(contact_pair(p, cfg) for p in pairs):
         return "Contact opportunity"
     if pairs and all(p["citation"]["status"] == "cited" for p in pairs):

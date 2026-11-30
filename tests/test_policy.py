@@ -26,11 +26,13 @@ def row():
 
 def test_no_fill_and_direction_specific_gate():
     r = row()
-    r["pairs"][0]["relevance"] = 2
+    r["pairs"][0]["relevance"] = 1
     out = direction_selections([r], Config())
     assert out["LRD"] == [] and out["AGN"] == [r]
     r["pairs"][1]["uncertain"] = True
-    assert all(not xs for xs in direction_selections([r], Config()).values())
+    assert direction_selections([r], Config()) == {"AGN": [r], "LRD": []}
+    assert recommendation_label(r, "AGN") == "Reading interest · evidence limited"
+    assert not contact_pair(r["pairs"][1], Config())
 
 
 def test_unknown_legacy_confidence_and_unfinished_review_not_promoted():
@@ -62,7 +64,9 @@ def test_ceiling_and_configurable_thresholds():
         r["paper"]["id"] = str(i)
         rows.append(r)
     assert len(direction_selections(rows, Config())["LRD"]) == 5
-    assert not direction_selections(rows, Config(report={"min_main_relevance": 4}))["LRD"]
+    assert not direction_selections(
+        rows, Config(report={"min_reading_relevance": 4, "min_main_relevance": 4})
+    )["LRD"]
     assert len(direction_selections(rows[:2], Config())["LRD"]) == 2
 
 

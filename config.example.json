@@ -33,6 +33,7 @@
       "LRD": 5,
       "accretion-disk": 5
     },
+    "min_reading_relevance": 2,
     "min_main_relevance": 3,
     "min_contact_value": 2
   },

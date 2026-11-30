@@ -56,7 +56,8 @@ def report_pairs(row, direction, cfg):
         p
         for p in row["pairs"]
         if (ids is None or p["paper_id"] in ids)
-        and p.get("source_check_limited") is True
+        and p.get("uncertain") in (True, False)
+        and (not p.get("needs_source_check") or p.get("source_check_limited") is True)
         and p.get("connection_type") in SCIENTIFIC_CONNECTIONS
-        and p.get("relevance", 0) >= cfg.report.min_main_relevance
+        and p.get("relevance", 0) >= cfg.report.min_reading_relevance
     ]
