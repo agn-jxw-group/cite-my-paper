@@ -177,3 +177,19 @@ def test_email_distinguishes_incomplete_review_from_earlier_backlog(tmp_path):
             body = (tmp_path / name).read_text()
             assert text in body
             assert "No strong matches" not in body
+
+
+def test_rechecked_strong_connection_can_be_reading_interest(tmp_path):
+    row = paper("2026-11-18")
+    pair = row["pairs"][0]
+    pair.update(uncertain=True, needs_source_check=True, source_check_limited=True)
+    pair["limitations"] = ["Sample overlap is not established for the other objects."]
+    report(tmp_path, run_meta(), [row], Config())
+    selections = json.loads((tmp_path / "selections.json").read_text())
+    assert selections["LRD"][0]["label"] == "Reading interest · evidence limited"
+    assert "Reading interest · evidence limited" in (tmp_path / "email.html").read_text()
+    assert pair["limitations"][0] in (tmp_path / "report.html").read_text()
+
+    from cite_my_paper.policy import contact_pair
+
+    assert not contact_pair(pair, Config())

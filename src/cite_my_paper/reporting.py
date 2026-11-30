@@ -18,7 +18,7 @@ from .arxiv import in_dates
 from .usage import summarize
 from .science import passes_screen
 from .references import fallback_reference
-from .policy import main_pairs, direction_complete, contact_pair, rejection_reasons
+from .policy import main_pairs, direction_complete, contact_pair, rejection_reasons, report_pairs
 
 TEMPLATE = (Path(__file__).parent / "templates/report.html").read_text()
 EMAIL_TEMPLATE = (Path(__file__).parent / "templates/email.html").read_text()
@@ -63,7 +63,7 @@ def direction_selections(rows, cfg):
         directions = ["Legacy results (direction coverage unavailable)"]
     result = {}
     for direction in directions:
-        eligible = [r for r in rows if direction_complete(r, direction) and main_pairs(r, direction, cfg)]
+        eligible = [r for r in rows if direction_complete(r, direction) and report_pairs(r, direction, cfg)]
         limit = cfg.report.per_direction.get(direction, cfg.report.max_contact_recommendations)
         result[direction] = sorted(
             eligible, key=lambda r: rank_key(r, direction if r.get("directions") else None), reverse=True
@@ -74,6 +74,8 @@ def direction_selections(rows, cfg):
 def recommendation_label(row, direction, cfg=None):
     cfg = cfg or Config()
     pairs = main_pairs(row, direction, cfg)
+    if not pairs and report_pairs(row, direction, cfg):
+        return "Reading interest · evidence limited"
     if any(contact_pair(p, cfg) for p in pairs):
         return "Contact opportunity"
     if pairs and all(p["citation"]["status"] == "cited" for p in pairs):
@@ -336,7 +338,7 @@ def render_email(folder, run, selections, cfg=None):
             continue
         items = []
         for row in selections.get(direction, []):
-            pairs = main_pairs(row, direction, cfg)
+            pairs = report_pairs(row, direction, cfg)
             statuses = {p["citation"]["status"] for p in pairs}
             citation = (
                 "partial"

@@ -185,15 +185,16 @@ class Work:
                         p["paper_id"] for p in requests
                     }:
                         raise RuntimeError("Targeted source check omitted card IDs")
-                    if any(p.get("needs_source_check") for p in targeted["pairs"]):
-                        raise RuntimeError("Source comparison still unresolved; retry pending")
+                    for pair in targeted["pairs"]:
+                        if pair.get("needs_source_check"):
+                            pair["source_check_limited"] = True
                     replacements = {p["paper_id"]: p for p in targeted["pairs"]}
                     answer["pairs"] = [replacements.get(p["paper_id"], p) for p in answer["pairs"]]
                 return answer
 
             try:
                 answer = self.step(
-                    "fulltext-comparison", ["explicit-confidence-v1", paper["id"], capsule, batch], compare
+                    "fulltext-comparison", ["evidence-limits-v2", paper["id"], capsule, batch], compare
                 )
                 summary = summary or answer["summary"]
                 for pair in answer["pairs"]:

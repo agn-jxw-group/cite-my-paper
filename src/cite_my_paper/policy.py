@@ -41,3 +41,18 @@ def direction_complete(row, direction):
 def main_pairs(row, direction, cfg):
     ids = row.get("directions", {}).get(direction)
     return [p for p in row["pairs"] if (ids is None or p["paper_id"] in ids) and main_pair(p, cfg)]
+
+
+def report_pairs(row, direction, cfg):
+    confirmed = main_pairs(row, direction, cfg)
+    if confirmed:
+        return confirmed
+    ids = row.get("directions", {}).get(direction)
+    return [
+        p
+        for p in row["pairs"]
+        if (ids is None or p["paper_id"] in ids)
+        and p.get("source_check_limited") is True
+        and p.get("connection_type") in SCIENTIFIC_CONNECTIONS
+        and p.get("relevance", 0) >= cfg.report.min_main_relevance
+    ]
