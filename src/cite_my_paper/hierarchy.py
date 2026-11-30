@@ -232,6 +232,23 @@ def build_direction(root, cfg, llm, direction, cards, previous=None):
     }
 
 
+def direction_markdown(snapshot):
+    lines = ["# " + snapshot["direction"], "", "Model: " + snapshot["model"], ""]
+    nodes = snapshot["nodes"]
+    root_id = snapshot["root"]
+    for node_id in [root_id, *(key for key in nodes if key != root_id)]:
+        node = nodes[node_id]
+        if node_id != root_id:
+            lines += ["## " + node["name"], ""]
+        lines += [node["content"]["summary"], ""]
+        lines += [
+            "- " + contribution["text"] + " [" + ", ".join(contribution["source_ids"]) + "]"
+            for contribution in node["content"]["contributions"]
+        ]
+        lines.append("")
+    return "\n".join(lines)
+
+
 def sync_library(root: Path, cfg, llm, topic=None):
     """Failures pause affected directions without activating partial trees."""
     papers = load_library(root, cfg)
@@ -263,14 +280,7 @@ def sync_library(root: Path, cfg, llm, topic=None):
                 snapshot["version"] = version
                 # Stage all artifacts before atomically changing the active pointer.
                 save(base / "versions" / (version + ".json"), snapshot)
-                md = ["# " + direction, "", "Model: " + llm.model, ""]
-                for node in snapshot["nodes"].values():
-                    md += ["## " + node["name"], "", node["content"]["summary"], ""]
-                    md += [
-                        "- " + c["text"] + " [" + ", ".join(c["source_ids"]) + "]"
-                        for c in node["content"]["contributions"]
-                    ]
-                (base / "versions" / (version + ".md")).write_text("\n".join(md))
+                (base / "versions" / (version + ".md")).write_text(direction_markdown(snapshot))
                 save(base / "active.json", {"version": version})
             snapshots[direction] = snapshot
             all_cards.update({c["paper_id"]: c for c in cards})
