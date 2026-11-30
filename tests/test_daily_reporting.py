@@ -153,3 +153,27 @@ def test_arxiv_proxy_switch_is_independent_of_llm(tmp_path, monkeypatch):
     net.request("GET", "https://export.arxiv.org/api/query", arxiv=True)
     assert routes[-1] is True
     assert Config().arxiv.use_proxy is False
+
+
+def test_email_distinguishes_incomplete_review_from_earlier_backlog(tmp_path):
+    for digest_pending, backlog_pending, subject_tag, text in [
+        (2, 0, "INCOMPLETE", "Review incomplete for this digest"),
+        (0, 2, "BACKLOG", "Earlier-date backlog"),
+    ]:
+        run = run_meta()
+        run.update(
+            digest_pending=digest_pending,
+            backlog_pending=backlog_pending,
+            pending=2,
+            digest_discovered=1 if digest_pending else 0,
+            directions={"LRD": {"status": "ready"}},
+            direction_pending={"LRD": 2},
+        )
+        (tmp_path / "run.json").write_text(json.dumps(run))
+        report(tmp_path, run, [], Config())
+        message = build_message("a@example.org", ["a@example.org"], tmp_path)
+        assert message["Subject"].startswith(f"[{subject_tag}]")
+        for name in ("email.html", "email.txt", "report.html"):
+            body = (tmp_path / name).read_text()
+            assert text in body
+            assert "No strong matches" not in body

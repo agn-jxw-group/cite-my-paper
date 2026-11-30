@@ -87,11 +87,34 @@ def signature(row):
     return digest([row["paper"]["id"], row["level"], row["pairs"], row["summary"]])
 
 
+def review_status(run):
+    pending = run.get("digest_pending", run.get("pending", 0))
+    backlog = run.get("backlog_pending", 0)
+    paused = any(d.get("status") == "paused" for d in run.get("directions", {}).values())
+    if run.get("discovery_status") == "failed":
+        return "INCOMPLETE", "Discovery failed. See the attached report for details."
+    if pending or paused:
+        notice = f"Review incomplete for this digest: {pending} paper(s) still pending."
+        if paused:
+            notice += " One or more research directions could not be evaluated."
+        if backlog:
+            notice += f" Earlier-date backlog: {backlog} paper(s) still pending."
+        return "INCOMPLETE", notice
+    if backlog:
+        return (
+            "BACKLOG",
+            f"Earlier-date backlog: {backlog} paper(s) still pending. See the catch-up section in the attachment.",
+        )
+    return "", ""
+
+
 def report(folder: Path, run: dict, rows: list, cfg: Config):
     run = {
         **run,
         "attachment_filename": dated_attachment_name(folder, run),
         "usage_summary": summarize(run.get("usage", [])),
+        "review_state": review_status(run)[0],
+        "review_notice": review_status(run)[1],
     }
     rows = sorted(rows, key=rank_key, reverse=True)
     references = report_references(folder, run)
@@ -356,14 +379,17 @@ def render_email(folder, run, selections, cfg=None):
                 "status": "unavailable"
                 if run.get("discovery_status") == "failed"
                 else "no_papers"
-                if run.get("daily") and run.get("digest_discovered") == 0
+                if run.get("daily")
+                and run.get("digest_discovered") == 0
+                and not run.get("digest_pending", run.get("pending", 0))
                 else run.get("directions", {}).get(direction, {}).get("status", "ready"),
             }
         )
+    status, notice = review_status(run)
     html = (
         Environment(autoescape=True)
         .from_string(EMAIL_TEMPLATE)
-        .render(run=run, sections=sections, total=len(total))
+        .render(run=run, sections=sections, total=len(total), status=status, notice=notice)
     )
     (folder / "email.html").write_text(html)
     lines = ["cite-my-paper", run["start"] + " — " + run["end"] + " (UTC)"]
@@ -391,7 +417,11 @@ def render_email(folder, run, selections, cfg=None):
                 if section["status"] == "unavailable"
                 else "Direction paused."
                 if section["status"] == "paused"
-                else "No strong matches today.",
+                else "No papers were returned for this date."
+                if section["status"] == "no_papers"
+                else "Review incomplete; further matches may appear."
+                if status == "INCOMPLETE"
+                else "No strong matches among the reviewed papers for this date.",
                 "",
             ]
     if run.get("discovery_status") == "failed":
@@ -399,6 +429,8 @@ def render_email(folder, run, selections, cfg=None):
             2,
             "DISCOVERY FAILED: yesterday's papers were not successfully fetched. This is not a finding of no matches.",
         )
+    if notice and run.get("discovery_status") != "failed":
+        lines.insert(2, notice)
     lines += [
         "Reported tokens this run: " + str(run["usage_summary"]["total_tokens"]),
         run["usage_summary"]["note"],
@@ -412,7 +444,8 @@ def build_message(user, recipients, folder, *, test=False):
     msg = EmailMessage()
     run_path = folder / "run.json"
     run = json.loads(run_path.read_text()) if run_path.exists() else {}
-    prefix = "[TEST] " if test else "[INCOMPLETE] " if run.get("discovery_status") == "failed" else ""
+    status, _ = review_status(run)
+    prefix = "[TEST] " if test else f"[{status}] " if status else ""
     dates = run.get("digest_date") or run.get("end", "")
     if not run.get("digest_date") and run.get("start") and run["start"] != dates:
         dates = run["start"] + " to " + dates

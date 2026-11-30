@@ -6,6 +6,7 @@
 <h1 style="margin:0 0 8px;font-size:24px;font-weight:500;color:#edf1fa;">cite-my-paper</h1>
 <p style="margin:0;font-size:12px;color:#aab9d0;">{{ run.start }}{% if run.end != run.start %} — {{ run.end }}{% endif %} · UTC</p>
 {% if run.discovery_status == 'failed' %}<p style="margin:14px 0;padding:12px;border:1px solid #a66357;background-color:#30201f;color:#ffcebf;font-size:12px;line-height:1.7;"><strong>Discovery failed — incomplete digest.</strong><br>{{ run.discovery_error }}. Papers for {{ run.digest_date|default(run.end,true) }} were not successfully fetched. This is not a finding of no relevant papers.</p>{% endif %}
+{% if notice and run.discovery_status != "failed" %}<p style="padding:12px;background:#30251c;color:#ffd3a1;"><strong>{{ notice }}</strong></p>{% endif %}
 {% if run.mode %}<p style="margin:14px 0 0;padding:10px;border:1px solid #665a3c;background-color:#252017;color:#e7cc9b;font-size:11px;line-height:1.6;">{{ run.mode }}</p>{% endif %}
 <p style="margin:14px 0 0;color:#95a6c2;font-size:11px;line-height:1.6;">{{ total }} unique papers selected · {{ run.pending }} pending<br>Full evidence, contacts and suggested messages: attached HTML report.</p>
 {% for section in sections %}
@@ -17,7 +18,7 @@
 <p style="margin:6px 0;font-size:12px;line-height:1.6;color:#c0cbdd;">{% if item.reason_names_reference %}{{ item.reason_prefix }}{% if item.authored_url %}<a href="{{ item.authored_url }}" title="{{ item.authored_title }}" style="color:#cfb9f2;text-decoration:none;">{{ item.authored_reference }}</a>{% else %}<span style="color:#cfb9f2;">{{ item.authored_reference }}</span>{% endif %}{{ item.reason_suffix }}{% else %}{{ item.reason }}{% endif %}</p>
 <p style="margin:0;color:#96bcae;font-size:10px;line-height:1.5;">{{ item.label }} · Relevance {{ item.relevance }}/4 · Citation: {{ item.citation|replace('_',' ') }}</p>
 </td></tr></table>
-{% else %}<p style="margin:12px 0;font-size:12px;line-height:1.6;color:#9daec7;">{{ "Discovery unavailable; yesterday's papers were not checked." if section.status == 'unavailable' else 'Direction paused; see the attached report.' if section.status == 'paused' else 'No new papers in the selected categories for this date.' if section.status == 'no_papers' else 'No strong matches today.' }}</p>{% endfor %}
+{% else %}<p style="margin:12px 0;font-size:12px;line-height:1.6;color:#9daec7;">{{ "Discovery unavailable; yesterday's papers were not checked." if section.status == 'unavailable' else 'Direction paused; see the attached report.' if section.status == 'paused' else 'No papers were returned for this date.' if section.status == 'no_papers' else 'Review incomplete; further matches may appear.' if status == 'INCOMPLETE' else 'No strong matches among the reviewed papers for this date.' }}</p>{% endfor %}
 {% endfor %}
 <p style="margin:18px 0 0;color:#95a6c2;font-size:10px;">Reported tokens this run: {{ run.usage_summary.total_tokens|default(0) }} · Reasoning: {{ run.usage_summary.reasoning_tokens|default(0) }}</p>
 <p style="margin:24px 0 0;padding-top:14px;border-top:2px solid #465774;font-size:10px;line-height:1.7;color:#93a5c2;">Each direction has its own selection limit. A paper may appear in multiple directions.<br>Attached: {{ run.attachment_filename|default("cite-my-paper-full-report.html") }} · No messages sent to paper authors.</p>

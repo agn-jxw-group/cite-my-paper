@@ -328,6 +328,14 @@ def execute(
     }
     pending_ids.update(j["paper"]["id"] for j in jobs if j["result"]["level"] != "fulltext")
     pending = len(pending_ids)
+    digest_pending = (
+        sum(
+            r["id"] in pending_ids and in_dates(json.loads(r["data"]), end, end, cfg.arxiv.include_revisions)
+            for r in rows
+        )
+        if daily
+        else pending
+    )
     jsonl(
         folder / "queue.jsonl",
         [
@@ -346,6 +354,8 @@ def execute(
         queued=len(candidates),
         fulltext=sum(r["level"] == "fulltext" for r in results),
         pending=pending,
+        digest_pending=digest_pending,
+        backlog_pending=pending - digest_pending,
         errors=len(errors),
         model=llm.model,
         usage=llm.usage,
