@@ -101,7 +101,7 @@ class EmailConfig(Strict):
 
 
 class ReportConfig(Strict):
-    min_reading_relevance: int = Field(default=2, ge=2, le=4)
+    min_reading_relevance: int = Field(default=3, ge=2, le=4)
     min_main_relevance: int = Field(default=3, ge=2, le=4)
     min_contact_value: int = Field(default=2, ge=1, le=4)
     max_contact_recommendations: int = Field(default=5, ge=1)

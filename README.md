@@ -243,7 +243,7 @@ Open `report.html` in your browser. On a remote server, copy the run folder to y
 
 ### What gets recommended?
 
-Each direction gets **up to five papers with a specific scientific connection** by default. A completed review and relevance of at least 2 on the 0–4 scale qualify a paper as reading interest. Differences in sample, redshift or interpretation can be explained in the full report. Contact opportunities still require relevance of at least 3 and confidence in the specific comparison.
+Each direction gets **up to five papers with a specific scientific connection** by default. A completed review and relevance of at least 3 on the 0–4 scale qualify a paper as reading interest. Differences in sample, redshift or interpretation can be explained in the full report. Contact opportunities still require relevance of at least 3 and confidence in the specific comparison.
 
 Recommendations distinguish:
 

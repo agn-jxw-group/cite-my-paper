@@ -26,7 +26,7 @@ def row():
 
 def test_no_fill_and_direction_specific_gate():
     r = row()
-    r["pairs"][0]["relevance"] = 1
+    r["pairs"][0]["relevance"] = 2
     out = direction_selections([r], Config())
     assert out["LRD"] == [] and out["AGN"] == [r]
     r["pairs"][1]["uncertain"] = True
