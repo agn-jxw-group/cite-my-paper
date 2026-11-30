@@ -31,6 +31,8 @@ def contact_pair(pair, cfg):
 
 
 def direction_complete(row, direction):
+    if row.get("directions") and direction not in row["directions"]:
+        return False
     coverage = row.get("coverage", {})
     recorded = coverage.get("per_direction", {}).get(direction)
     if recorded is not None:
@@ -39,7 +41,8 @@ def direction_complete(row, direction):
 
 
 def main_pairs(row, direction, cfg):
-    ids = row.get("directions", {}).get(direction)
+    directions = row.get("directions")
+    ids = directions.get(direction, []) if directions else None
     return [p for p in row["pairs"] if (ids is None or p["paper_id"] in ids) and main_pair(p, cfg)]
 
 
@@ -47,7 +50,8 @@ def report_pairs(row, direction, cfg):
     confirmed = main_pairs(row, direction, cfg)
     if confirmed:
         return confirmed
-    ids = row.get("directions", {}).get(direction)
+    directions = row.get("directions")
+    ids = directions.get(direction, []) if directions else None
     return [
         p
         for p in row["pairs"]

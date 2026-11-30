@@ -193,3 +193,19 @@ def test_rechecked_strong_connection_can_be_reading_interest(tmp_path):
     from cite_my_paper.policy import contact_pair
 
     assert not contact_pair(pair, Config())
+
+
+def test_single_topic_paper_does_not_leak_into_other_topic(tmp_path):
+    run = run_meta()
+    run["direction_pending"] = {}
+    run["directions"] = {"LRD": {"status": "ready"}, "accretion-disk": {"status": "ready"}}
+    row = paper("2026-11-18")
+    row["coverage"] = {"complete": True, "per_direction": {"LRD": {"complete": True}}}
+    row["pairs"][0].update(uncertain=True, needs_source_check=True, source_check_limited=True)
+    other = paper("2026-11-18")
+    other["paper"].update(id="other")
+    other["directions"] = {"accretion-disk": ["ours"]}
+    other["pairs"][0]["relevance"] = 1
+    report(tmp_path, run, [row, other], Config())
+    sections = json.loads((tmp_path / "email-summary.json").read_text())["sections"]
+    assert {s["direction"]: len(s["items"]) for s in sections} == {"LRD": 1, "accretion-disk": 0}
