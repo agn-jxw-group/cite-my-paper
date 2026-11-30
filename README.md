@@ -400,3 +400,44 @@ Request status, elapsed time, route, and selected response headers are recorded 
 `state/arxiv-cooldown.json`. No API keys or mail credentials are written there.
 Successful discovery pages are stored under `cache/discovery-pages/` for the UTC
 day. These measures reduce repeated work; they cannot guarantee upstream availability.
+
+## Group library and weekly digest
+
+A SciX inventory uses `SCIX_API_TOKEN` (also accepts `ADS_API_TOKEN` or
+`ADS_DEV_KEY`). Alternatively, export the full list of bibcodes as a
+whitespace separated text file and pass `--bibcodes` to resolve metadata,
+or use a previously fetched `--snapshot scix-snapshot.json` offline.
+
+```bash
+cite-my-paper library group inventory
+cite-my-paper library group stage --limit 8
+cite-my-paper library group stage
+cite-my-paper library group suggest-topics
+```
+
+Review `state/group-library/inventory.csv` for exact first-author matches,
+unresolved initials, duplicate records, and missing full texts. To confirm an
+ambiguous name, pass `--overrides` to inventory with a JSON object mapping
+bibcodes to a roster name or `"exclude"`. Keep the evidence used for the
+decision. Existing full texts can also be placed under
+`state/group-library/reuse/<topic>/<paper>/` with a matching `meta.json`.
+
+Review `state/group-library/topics.proposed.json`, then set `"approved": true`
+in a copy and apply it before enabling automated analysis:
+
+```bash
+cite-my-paper library group apply-topics approved-topics.json
+cite-my-paper library build
+cite-my-paper digest weekly
+cite-my-paper digest weekly --week-start 2026-11-23
+```
+
+With daily email disabled and explicit recipients configured, install the
+daily analysis and weekly delivery units with
+`python deploy/install_user_service.py --weekly`. After reviewing a preview,
+send the trial with `cite-my-paper digest weekly --send-email`. Enable both
+timers once the trial succeeds, and use user linger for unattended execution.
+Weekly dates are UTC Mondays through Sundays. Usage totals include calls made
+by the daily runs for that week, and the report lists dates whose discovery
+coverage is still missing. The default weekly delivery is Monday at 11:00
+in the configured scheduler time zone.

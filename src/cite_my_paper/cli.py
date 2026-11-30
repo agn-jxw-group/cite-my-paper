@@ -16,6 +16,10 @@ from .hierarchy import sync_library
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 library = typer.Typer(no_args_is_help=True)
 mail = typer.Typer(no_args_is_help=True)
+digest_cli = typer.Typer(no_args_is_help=True)
+group = typer.Typer(no_args_is_help=True)
+app.add_typer(digest_cli, name="digest")
+library.add_typer(group, name="group")
 app.add_typer(library, name="library")
 app.add_typer(mail, name="mail")
 
@@ -116,6 +120,98 @@ def run(
         cfg.arxiv.categories = expand_categories(categories)
     with lock(root):
         execute(root, cfg, start=start, end=end, daily=daily, topic=topic, send=send_email, fresh=fresh)
+
+
+@digest_cli.command("weekly")
+def weekly(
+    week_start: str | None = None,
+    send_email: bool = False,
+    wait_seconds: Annotated[int, typer.Option(min=0)] = 0,
+    root: Path = Path("."),
+):
+    """Render a completed UTC week from saved analyses; send only on request."""
+    from .weekly import acquire_weekly_lock, build_weekly, week_bounds
+
+    root, cfg = setup(root)
+    start, end = week_bounds(date.fromisoformat(week_start) if week_start else None)
+    with acquire_weekly_lock(root, wait_seconds):
+        path = build_weekly(root, cfg, start, end, send_email)
+    typer.echo(f"Report: {path / 'report.html'}")
+
+
+@group.command("inventory")
+def group_inventory_command(
+    snapshot: Path | None = None,
+    bibcodes: Path | None = None,
+    overrides: Path | None = None,
+    root: Path = Path("."),
+):
+    """Fetch the full SciX list or prepare a previously fetched snapshot."""
+    from collections import Counter
+    from .core import save
+    from .group_library import GROUP_STATE, fetch_snapshot, group_inventory, write_inventory
+
+    if snapshot and bibcodes:
+        raise typer.BadParameter("Use either --snapshot or --bibcodes")
+    root, _ = setup(root)
+    state = root / GROUP_STATE
+    with lock(root):
+        source = (
+            json.loads(snapshot.read_text())
+            if snapshot
+            else fetch_snapshot(bibcodes=bibcodes.read_text().split() if bibcodes else None)
+        )
+        decisions = json.loads(overrides.read_text()) if overrides else None
+        entries, works = group_inventory(source, decisions)
+        save(state / "scix-snapshot.json", source)
+        save(state / "works.json", works)
+        save(state / "entries.json", entries)
+        progress = state / "progress.json"
+        write_inventory(state, entries, json.loads(progress.read_text()) if progress.exists() else {})
+    typer.echo(str(dict(Counter(row["status"] for row in entries))))
+    typer.echo(str(state / "inventory.csv"))
+
+
+@group.command("stage")
+def group_stage(limit: Annotated[int | None, typer.Option(min=1)] = None, root: Path = Path(".")):
+    """Stage eligible full texts without changing the active topics."""
+    from .group_library import GROUP_STATE, stage_works, write_inventory
+
+    root, cfg = setup(root)
+    state = root / GROUP_STATE
+    with lock(root):
+        progress_path = state / "progress.json"
+        progress = json.loads(progress_path.read_text()) if progress_path.exists() else {}
+        entries = json.loads((state / "entries.json").read_text())
+        works = json.loads((state / "works.json").read_text())
+        net = Network(root, cfg.arxiv.delay_seconds, arxiv_use_proxy=cfg.arxiv.use_proxy)
+        counts = stage_works(root, cfg, net, works, progress, limit)
+        write_inventory(state, entries, progress)
+    typer.echo(str(dict(counts)))
+
+
+@group.command("suggest-topics")
+def group_suggest_topics(root: Path = Path(".")):
+    """Build contribution cards and propose a topic table for group review."""
+    from .group_library import GROUP_STATE, suggest_topics
+
+    root, cfg = setup(root)
+    approved = root / GROUP_STATE / "topics.approved.json"
+    with lock(root):
+        llm = LLM(cfg, root, Network(root))
+        suggest_topics(root, cfg, llm, json.loads(approved.read_text()) if approved.exists() else None)
+    typer.echo(str(root / GROUP_STATE / "topics.proposed.json"))
+
+
+@group.command("apply-topics")
+def group_apply_topics(specification: Path, root: Path = Path(".")):
+    """Activate staged papers using an approved topic table."""
+    from .group_library import apply_topics
+
+    root, cfg = setup(root)
+    with lock(root):
+        count = apply_topics(root, cfg, json.loads(specification.read_text()))
+    typer.echo(f"Activated {count} group papers")
 
 
 @app.command("usage")

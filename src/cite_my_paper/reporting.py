@@ -27,6 +27,11 @@ EMAIL_TEMPLATE = (Path(__file__).parent / "templates/email.html").read_text()
 def digest_rows(rows, run):
     if run.get("discovery_status") == "failed":
         return []
+    if run.get("weekly"):
+        start = date.fromisoformat(run["start"])
+        end = date.fromisoformat(run["end"])
+        revisions = run["config"]["arxiv"]["include_revisions"]
+        return [r for r in rows if in_dates(r["paper"], start, end, revisions)]
     if not run.get("daily") or not run.get("digest_date"):
         return rows
     target = date.fromisoformat(run["digest_date"])
@@ -102,8 +107,11 @@ def review_status(run):
     paused = any(d.get("status") == "paused" for d in run.get("directions", {}).values())
     if run.get("discovery_status") == "failed":
         return "INCOMPLETE", "Discovery failed. See the attached report for details."
-    if pending or paused:
+    missing = run.get("missing_dates", [])
+    if pending or paused or missing:
         notice = f"Review incomplete for this digest: {pending} paper(s) still pending."
+        if missing:
+            notice += " Discovery coverage missing for UTC dates: " + ", ".join(missing) + "."
         if paused:
             notice += " One or more research directions could not be evaluated."
         if backlog:
@@ -166,7 +174,7 @@ def report(folder: Path, run: dict, rows: list, cfg: Config):
     top = list({r["paper"]["id"]: r for items in selections.values() for r in items}.values())
     catchup = (
         [r for r in rows if r not in current_rows]
-        if run.get("daily") and run.get("discovery_status") != "failed"
+        if (run.get("daily") or run.get("weekly")) and run.get("discovery_status") != "failed"
         else []
     )
     other = [r for r in rows if r not in top and r not in catchup and any(relevant(p) for p in r["pairs"])]
@@ -458,7 +466,8 @@ def build_message(user, recipients, folder, *, test=False):
     dates = run.get("digest_date") or run.get("end", "")
     if not run.get("digest_date") and run.get("start") and run["start"] != dates:
         dates = run["start"] + " to " + dates
-    msg["Subject"] = prefix + "[cite-my-paper] arXiv" + (" | " + dates + " (UTC)" if dates else "")
+    subject = "[cite-my-paper] Weekly arXiv" if run.get("weekly") else "[cite-my-paper] arXiv"
+    msg["Subject"] = prefix + subject + (" | " + dates + " (UTC)" if dates else "")
     msg["From"], msg["To"] = user, ", ".join(recipients)
     msg["Date"], msg["Message-ID"] = formatdate(localtime=True), make_msgid()
     if test:

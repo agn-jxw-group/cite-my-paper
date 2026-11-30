@@ -5,6 +5,7 @@ Credentials stay on this machine and are never printed.
 """
 
 from datetime import time
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -12,8 +13,13 @@ from zoneinfo import ZoneInfo
 
 from cite_my_paper.core import load_config
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--weekly", action="store_true", help="Also install the weekly delivery timer")
+args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 cfg = load_config(root)
+if args.weekly and (cfg.email.enabled or not cfg.email.allowed_recipients):
+    raise SystemExit("For weekly delivery, disable automatic daily email and set explicit recipients.")
 os.umask(0o077)
 required = [cfg.llm.api_key_env, cfg.email.username_env, cfg.email.password_env]
 missing = [name for name in required if not os.environ.get(name)]
@@ -23,6 +29,9 @@ ZoneInfo(cfg.schedule.timezone)
 time.fromisoformat(cfg.schedule.start_time)
 names = required + [
     cfg.mineru.api_key_env,
+    "SCIX_API_TOKEN",
+    "ADS_API_TOKEN",
+    "ADS_DEV_KEY",
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
@@ -66,16 +75,17 @@ timer = (
 )
 (units / "cite-my-paper.service").write_text(service)
 (units / "cite-my-paper.timer").write_text(timer)
-subprocess.run(
-    [
-        "systemd-analyze",
-        "--user",
-        "verify",
-        str(units / "cite-my-paper.service"),
-        str(units / "cite-my-paper.timer"),
-    ],
-    check=True,
-)
+verify = [str(units / name) for name in ("cite-my-paper.service", "cite-my-paper.timer")]
+if args.weekly:
+    weekly = service.replace("run --daily", "digest weekly --send-email --wait-seconds 21600")
+    (units / "cite-my-paper-weekly.service").write_text(weekly.replace("Daily", "Weekly"))
+    (units / "cite-my-paper-weekly.timer").write_text(
+        "[Unit]\nDescription=Send the weekly cite-my-paper digest\n\n[Timer]\n"
+        f"OnCalendar=Mon *-*-* 11:00:00 {cfg.schedule.timezone}\n"
+        "Persistent=true\nUnit=cite-my-paper-weekly.service\n\n[Install]\nWantedBy=timers.target\n"
+    )
+    verify.extend(str(units / f"cite-my-paper-weekly.{ext}") for ext in ("service", "timer"))
+subprocess.run(["systemd-analyze", "--user", "verify", *verify], check=True)
 subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
 print("Installed service and timer; timer is not enabled yet.")
 print("Environment file permissions: 600; credential values not displayed.")

@@ -1,0 +1,178 @@
+"""Build a weekly digest from locally persisted daily analysis."""
+
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+import json
+import re
+import time
+
+from .arxiv import in_dates, matches_categories
+from .core import Store, digest, lock, save, utcnow
+from .pipeline import abstract_analysis
+from .reporting import mail_settings, report, send_mail
+from .science import passes_screen
+
+
+def week_bounds(start=None, today=None):
+    today = today or datetime.now(timezone.utc).date()
+    monday = today - timedelta(days=today.weekday())
+    start = start or monday - timedelta(days=7)
+    if start.weekday() != 0 or start >= monday:
+        raise ValueError("Choose the Monday of a completed UTC week")
+    return start, start + timedelta(days=6)
+
+
+def acquire_weekly_lock(root, wait_seconds):
+    """Retry lock acquisition only, never retry a report or SMTP operation."""
+    from contextlib import ExitStack
+
+    stack = ExitStack()
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            stack.enter_context(lock(root))
+            return stack
+        except RuntimeError as exc:
+            if str(exc) != "Another cite-my-paper operation is running" or time.monotonic() >= deadline:
+                raise
+            time.sleep(min(30, max(0, deadline - time.monotonic())))
+
+
+def weekly_runs(root, cfg, start, end):
+    days = {start + timedelta(days=i) for i in range(7)}
+    covered, usage, pending_before, catchup = set(), [], set(), set()
+    categories = set(cfg.arxiv.categories)
+    for path in sorted((root / "output/runs").glob("*_daily/run.json")):
+        run = json.loads(path.read_text())
+        if run.get("status") not in {"completed", "completed_with_errors"}:
+            continue
+        if set(run.get("config", {}).get("arxiv", {}).get("categories", [])) != categories:
+            continue
+        if run["config"]["arxiv"]["include_revisions"] != cfg.arxiv.include_revisions or run.get("topic"):
+            continue
+        target = date.fromisoformat(run["digest_date"])
+        if run.get("discovery_status") == "completed" and target >= start:
+            window = run["discovery_window"]
+            left, right = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
+            covered.update(d for d in days if left <= d <= right)
+        if target > end:
+            continue
+        queue = path.with_name("queue.jsonl")
+        if queue.exists():
+            for line in queue.read_text().splitlines():
+                item = json.loads(line)
+                if item["pending"]:
+                    pending_before.add(item["id"])
+                elif target in days and item["id"] in pending_before:
+                    catchup.add(item["id"])
+                    pending_before.discard(item["id"])
+                else:
+                    pending_before.discard(item["id"])
+        if target in days:
+            usage.extend(run.get("usage", []))
+    return sorted(str(d) for d in days - covered), usage, catchup, pending_before
+
+
+def ready_analysis(row):
+    return bool(row.get("level") == "fulltext" and row.get("coverage", {}).get("complete", True))
+
+
+def prepare_rows(store, cfg, start, end, catchup, pending_before):
+    versions = defaultdict(list)
+    for row in store.rows():
+        paper = json.loads(row["data"])
+        if matches_categories(paper, cfg.arxiv.categories):
+            versions[paper["base_id"]].append(row)
+    current, earlier = [], []
+    in_week = pending = backlog = 0
+    for group in versions.values():
+        group.sort(key=lambda row: int((re.search(r"v(\d+)$", row["id"]) or [None, 0])[1]), reverse=True)
+        scoped = [
+            row for row in group if in_dates(json.loads(row["data"]), start, end, cfg.arxiv.include_revisions)
+        ]
+        if scoped:
+            in_week += 1
+        elif not any(r["id"] in catchup | pending_before for r in group):
+            continue
+        options = scoped or [r for r in group if r["id"] in catchup | pending_before]
+        latest = options[0]
+        screen = json.loads(latest["screened"] or "null") or {}
+        analysis = json.loads(latest["analysis"] or "null") or {}
+        wanted = any(passes_screen(m) or m.get("uncertain") for m in screen.get("matches", []))
+        complete = bool(screen and screen.get("complete") and not screen.get("paused_directions"))
+        incomplete = not complete or (wanted and not ready_analysis(analysis))
+        if scoped:
+            pending += incomplete
+        else:
+            backlog += incomplete
+        reviewed = analysis if ready_analysis(analysis) else None
+        if incomplete and not reviewed:
+            reviewed = next(
+                (a for r in options[1:] if ready_analysis(a := json.loads(r["analysis"] or "null") or {})),
+                None,
+            )
+        if reviewed:
+            (current if scoped else earlier).append(reviewed)
+        elif incomplete or wanted:
+            record = analysis or abstract_analysis(json.loads(latest["data"]), {"matches": [], **screen})
+            if not complete and not analysis:
+                record["level"] = "screening pending"
+            (current if scoped else earlier).append(record)
+    return current + earlier, in_week, pending, backlog
+
+
+def build_weekly(root, cfg, start, end, send=False):
+    store = Store(root)
+    recipients = sorted(set(mail_settings(cfg)[2])) if send else []
+    folder = root / "output/weekly" / str(start) / ("preview" if not send else digest(recipients)[:16])
+    folder.mkdir(parents=True, exist_ok=True)
+    if send:
+        cfg = cfg.model_copy(
+            update={"email": cfg.email.model_copy(update={"allowed_recipients": recipients})}
+        )
+        key = digest([str(folder.resolve()), recipients, False])
+        prior = store.db.execute("SELECT status FROM deliveries WHERE id=?", (key,)).fetchone()
+        if prior and prior[0] in {"sent", "sending", "unknown"}:
+            print(f"Weekly delivery already recorded ({prior[0]}): {folder}")
+            return folder
+
+    missing, usage, catchup, pending_before = weekly_runs(root, cfg, start, end)
+    rows, count, pending, backlog = prepare_rows(store, cfg, start, end, catchup, pending_before)
+    directions = {}
+    for path in (root / "index/directions").glob("*/status.json"):
+        status = json.loads(path.read_text())
+        directions[status["direction"]] = status
+    references = root / "index/references.json"
+    from .references import read_references
+
+    run = dict(
+        status="completed_with_errors" if missing or pending else "completed",
+        created=utcnow(),
+        start=str(start),
+        end=str(end),
+        daily=False,
+        weekly=True,
+        missing_dates=missing,
+        discovery_status="partial" if missing else "completed",
+        mode="Weekly digest · tokens reported by daily runs for this week",
+        config=cfg.model_dump(),
+        discovered=count,
+        queued=len(rows),
+        pending=pending + backlog,
+        digest_pending=pending,
+        backlog_pending=backlog,
+        fulltext=sum(ready_analysis(row) for row in rows),
+        errors=len(missing) + pending,
+        directions=directions,
+        direction_pending={},
+        authored_references=read_references(root) if references.exists() else {},
+        usage=usage,
+    )
+    save(folder / "run.json", run)
+    report(folder, run, rows, cfg)
+    preserve = folder / "delivery.json"
+    if not preserve.exists():
+        save(preserve, {"status": "not_requested"})
+    if send:
+        send_mail(cfg, store, folder)
+    return folder
