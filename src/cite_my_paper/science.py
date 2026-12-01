@@ -149,6 +149,7 @@ def load_library(root: Path, cfg: Config, topic=None):
                 "paper_id": path.parent.name,
                 "topic": group,
                 "directions": directions,
+                **({"subgroups": meta["subgroups"]} if meta.get("subgroups") else {}),
                 "title": meta.get("title", path.parent.name),
                 "doi": meta.get("doi", ""),
                 "ids": meta.get("ids", {}),

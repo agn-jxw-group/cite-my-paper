@@ -97,12 +97,24 @@ def build_direction(root, cfg, llm, direction, cards, previous=None):
     """Keep established leaf membership stable; rebuild content-addressed affected nodes only."""
     by_id = {c["paper_id"]: c for c in cards}
     current = set(by_id)
-    leaves = []
-    assigned = set()
+    seeded = {}
+    for ident, card in by_id.items():
+        for name in card.get("subgroups", {}).get(direction, []):
+            seeded.setdefault(name, set()).add(ident)
+    leaves = [
+        {"id": digest([direction, name])[:16], "name": name, "source_ids": sorted(ids)}
+        for name, ids in seeded.items()
+    ]
+    pinned = {i for ids in seeded.values() for i in ids}
+    assigned = set(pinned)
     for node in (previous or {}).get("leaves", []):
-        ids = sorted(set(node["source_ids"]) & current)
+        ids = (set(node["source_ids"]) & current) - pinned
         if ids:
-            leaves.append({"id": node["id"], "name": node["name"], "source_ids": ids})
+            existing = next((n for n in leaves if n["name"] == node["name"]), None)
+            if existing:
+                existing["source_ids"] = sorted(set(existing["source_ids"]) | ids)
+            else:
+                leaves.append({"id": node["id"], "name": node["name"], "source_ids": sorted(ids)})
             assigned.update(ids)
     missing = sorted(current - assigned)
     # Newly added papers are classified against existing subtopics, in bounded packets.

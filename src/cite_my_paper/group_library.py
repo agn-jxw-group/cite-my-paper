@@ -415,12 +415,18 @@ def apply_topics(root, cfg, specification):
     if specification.get("approved") is not True:
         raise ValueError("Set approved=true in the reviewed topics file before activating it")
     members = {}
+    subgroup_members = {}
     for topic in specification["topics"]:
         name = topic_slug(topic["name"])
         if not name:
             raise ValueError("Topic name needs a usable directory name")
         for ident in topic["paper_ids"]:
             members.setdefault(ident, []).append(name)
+        for subgroup in topic.get("subgroups", []):
+            if not subgroup["name"].strip() or not set(subgroup["paper_ids"]) <= set(topic["paper_ids"]):
+                raise ValueError("Each subgroup needs a name and paper IDs within its topic")
+            for ident in subgroup["paper_ids"]:
+                subgroup_members.setdefault(ident, {}).setdefault(name, []).append(subgroup["name"])
     staged = {p.parent.name for p in source.glob("*/paper.md")}
     if set(members) != staged or not staged:
         raise ValueError("Approved topics must account for every staged paper")
@@ -438,6 +444,8 @@ def apply_topics(root, cfg, specification):
         target = previous or base / names[0] / ident
         meta = json.loads((source / ident / "meta.json").read_text())
         meta["directions"] = [d for d in names if d != target.parent.name]
+        if ident in subgroup_members:
+            meta["subgroups"] = subgroup_members[ident]
         if not previous:
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=target.parent, prefix=".group-") as tmp:
