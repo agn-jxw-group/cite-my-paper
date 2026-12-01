@@ -405,6 +405,10 @@ def suggest_topics(root, cfg, llm, approved=None):
     return proposal
 
 
+def topic_slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")
+
+
 def apply_topics(root, cfg, specification):
     state = root / GROUP_STATE
     source = state / "staged/unassigned"
@@ -412,7 +416,7 @@ def apply_topics(root, cfg, specification):
         raise ValueError("Set approved=true in the reviewed topics file before activating it")
     members = {}
     for topic in specification["topics"]:
-        name = re.sub(r"[^a-z0-9]+", "-", topic["name"].casefold()).strip("-")
+        name = topic_slug(topic["name"])
         if not name:
             raise ValueError("Topic name needs a usable directory name")
         for ident in topic["paper_ids"]:

@@ -81,6 +81,11 @@ def direction_selections(rows, cfg):
     return result
 
 
+def ordered_directions(directions, run):
+    labels = run.get("topic_labels", {})
+    return [d for d in labels if d in directions] + sorted(set(directions) - labels.keys())
+
+
 def recommendation_label(row, direction, cfg=None):
     cfg = cfg or Config()
     pairs = main_pairs(row, direction, cfg)
@@ -171,6 +176,8 @@ def report(folder: Path, run: dict, rows: list, cfg: Config):
             selections.setdefault(direction, [])
     if len(selections) > 1 and not any(r.get("directions") for r in rows):
         selections.pop("Legacy results (direction coverage unavailable)", None)
+    if run.get("topic_labels"):
+        selections = {d: selections[d] for d in ordered_directions(selections, run)}
     top = list({r["paper"]["id"]: r for items in selections.values() for r in items}.values())
     catchup = (
         [r for r in rows if r not in current_rows]
@@ -236,7 +243,7 @@ def report(folder: Path, run: dict, rows: list, cfg: Config):
         "",
     ]
     for direction, items in selections.items():
-        lines += ["## " + direction, ""]
+        lines += ["## " + run.get("topic_labels", {}).get(direction, direction), ""]
         lines += ["- " + r["paper"]["title"] + " — " + label(r, direction) for r in items]
         lines += [""]
     for group, items in groups:
@@ -348,7 +355,7 @@ def render_email(folder, run, selections, cfg=None):
     sections = []
     total = set()
     references = report_references(folder, run)
-    for direction in sorted(set(selections) | set(run.get("directions", {}))):
+    for direction in ordered_directions(set(selections) | set(run.get("directions", {})), run):
         if run.get("directions", {}).get(direction, {}).get("status") == "removed":
             continue
         items = []
@@ -391,7 +398,7 @@ def render_email(folder, run, selections, cfg=None):
             total.add(row["paper"]["id"])
         sections.append(
             {
-                "direction": direction,
+                "direction": run.get("topic_labels", {}).get(direction, direction),
                 "items": items,
                 "status": "unavailable"
                 if run.get("discovery_status") == "failed"

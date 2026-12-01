@@ -8,6 +8,7 @@ import time
 
 from .arxiv import in_dates, matches_categories
 from .core import Store, digest, lock, save, utcnow
+from .group_library import GROUP_STATE, topic_slug
 from .pipeline import abstract_analysis
 from .reporting import mail_settings, report, send_mail
 from .science import passes_screen
@@ -142,6 +143,12 @@ def build_weekly(root, cfg, start, end, send=False):
     for path in (root / "index/directions").glob("*/status.json"):
         status = json.loads(path.read_text())
         directions[status["direction"]] = status
+    approved = root / GROUP_STATE / "topics.approved.json"
+    topic_labels = {}
+    if approved.exists():
+        proposal = json.loads(approved.read_text())
+        if proposal.get("approved") is True:
+            topic_labels = {topic_slug(t["name"]): t["name"] for t in proposal["topics"]}
     references = root / "index/references.json"
     from .references import read_references
 
@@ -164,6 +171,7 @@ def build_weekly(root, cfg, start, end, send=False):
         fulltext=sum(ready_analysis(row) for row in rows),
         errors=len(missing) + pending,
         directions=directions,
+        topic_labels=topic_labels,
         direction_pending={},
         authored_references=read_references(root) if references.exists() else {},
         usage=usage,

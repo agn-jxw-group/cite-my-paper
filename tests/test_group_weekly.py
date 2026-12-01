@@ -121,6 +121,15 @@ def test_weekly_preview_deduplicates_versions_and_reports_uncovered_days(tmp_pat
             usage=[],
         ),
     )
+    save(
+        tmp_path / "state/group-library/topics.approved.json",
+        {"approved": True, "topics": [{"name": "X-ray Lags"}, {"name": "AGN SEDs"}]},
+    )
+    for direction in ("agn-seds", "x-ray-lags"):
+        save(
+            tmp_path / "index/directions" / direction / "status.json",
+            {"direction": direction, "status": "ready"},
+        )
     folder = build_weekly(tmp_path, cfg, start, end)
     assert isinstance(folder, Path)
     summary = json.loads((folder / "run.json").read_text())
@@ -128,6 +137,9 @@ def test_weekly_preview_deduplicates_versions_and_reports_uncovered_days(tmp_pat
     assert summary["discovered"] == 1
     picks = json.loads((folder / "selections.json").read_text())
     assert [p["id"] for p in picks["LRD"]] == ["1234.00001v2"]
+    for filename in ("report.html", "email.html"):
+        html = (folder / filename).read_text()
+        assert html.index("X-ray Lags") < html.index("AGN SEDs")
     message = build_message("a@example.com", ["a@example.com"], folder)
     assert "[INCOMPLETE]" in message["Subject"] and "Weekly arXiv" in message["Subject"]
     assert next(message.iter_attachments()).get_content_type() == "text/html"
