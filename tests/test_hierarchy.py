@@ -337,7 +337,7 @@ def test_fulltext_limit_counts_unique_incoming_versions(tmp_path, monkeypatch):
     cards = [card("ours", "LRD"), card("other", "AGN")]
     monkeypatch.setattr(pipeline, "sync_library", lambda *a: sync_result(cards))
     monkeypatch.setattr(pipeline.LLM, "resolve", lambda self: "test-model")
-    monkeypatch.setattr(pipeline, "discover", lambda *a: [paper(i) for i in range(40)])
+    monkeypatch.setattr(pipeline, "discover", lambda *a: [paper(i) for i in range(210)])
 
     def screening(self, p, cards, snapshots):
         return {
@@ -354,10 +354,10 @@ def test_fulltext_limit_counts_unique_incoming_versions(tmp_path, monkeypatch):
     folder = pipeline.execute(
         tmp_path, Config(email={"enabled": False}), start=date(2025, 1, 1), end=date(2025, 1, 1)
     )
-    assert fetch.call_count == 30
+    assert fetch.call_count == 200
     run = json.loads((folder / "run.json").read_text())
-    assert run["pending"] == 40
-    assert run["direction_pending"] == {"LRD": 40, "AGN": 40}
+    assert run["pending"] == 210
+    assert run["direction_pending"] == {"LRD": 210, "AGN": 210}
 
 
 def test_thousand_paper_tree_has_no_source_omissions(tmp_path):

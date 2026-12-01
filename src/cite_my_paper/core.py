@@ -110,7 +110,7 @@ class ReportConfig(Strict):
 
 
 class Limits(Strict):
-    max_fulltext_reviews_per_run: int = Field(default=30, ge=1)
+    max_fulltext_reviews_per_run: int = Field(default=200, ge=1)
 
 
 class Schedule(Strict):
