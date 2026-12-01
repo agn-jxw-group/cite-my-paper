@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from cite_my_paper.core import Config, Store, save
-from cite_my_paper.group_library import first_author, group_inventory, apply_topics, stage_works
+from cite_my_paper.group_library import first_author, group_inventory, apply_topics, public_pdf, stage_works
 from cite_my_paper.weekly import week_bounds, build_weekly
 from cite_my_paper.reporting import build_message
 
@@ -65,6 +65,15 @@ def test_reuse_md_stage_then_activate_multiple_topics(tmp_path):
     assert apply_topics(tmp_path, Config(), proposal) == 1
     result = json.loads((tmp_path / "library/topic-a/known/meta.json").read_text())
     assert result["directions"] == ["topic-b"]
+
+
+def test_verified_open_publisher_pdf_with_path_endpoint():
+    url = "https://publisher.example/article/10.1234/example/pdf"
+    link = {"access": "open", "url": url}
+    work = {"ids": {"arxiv": ""}, "sources": [{"links_data": [link]}]}
+    assert public_pdf(work) == url
+    link["access"] = ""
+    assert public_pdf(work) is None
 
 
 def test_weekly_preview_deduplicates_versions_and_reports_uncovered_days(tmp_path):

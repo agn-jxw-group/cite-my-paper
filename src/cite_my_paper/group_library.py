@@ -349,10 +349,11 @@ def public_pdf(work):
         for value in doc.get("links_data", []):
             link = json.loads(value) if isinstance(value, str) else value
             url = link.get("url", "")
+            path = urlsplit(url).path.lower()
             if (
                 link.get("access") == "open"
                 and url.startswith("https://")
-                and ".pdf" in urlsplit(url).path.lower()
+                and (".pdf" in path or path.rstrip("/").endswith("/pdf"))
             ):
                 return url
     return None
