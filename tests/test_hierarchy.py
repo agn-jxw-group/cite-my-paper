@@ -384,7 +384,8 @@ def test_missing_direction_decision_is_pending_not_rejected(tmp_path):
         route(llm, paper(), {"AGN": snapshot})
 
 
-def test_targeted_source_revisit_uses_requested_portion_only(tmp_path):
+@pytest.mark.parametrize("valid_location", [True, False])
+def test_targeted_source_revisit_uses_requested_portion_only(tmp_path, valid_location):
     llm, cards, snapshot = tree(tmp_path, 1)
     work = Work(tmp_path, llm)
     screened = work.screening(paper(), cards, {"AGN": snapshot})
@@ -395,7 +396,8 @@ def test_targeted_source_revisit_uses_requested_portion_only(tmp_path):
         if purpose.startswith("Compare the reusable"):
             answer = original(purpose, payload, schema)
             answer.pairs[0].needs_source_check = True
-            answer.pairs[0].source_locations = [payload["capsule"]["parts"][0]["source_location"]]
+            location = payload["capsule"]["parts"][0]["source_location"] if valid_location else "Section 9"
+            answer.pairs[0].source_locations = [location]
             return answer
         if purpose.startswith("Resolve these comparison"):
             requests.append(payload)
@@ -412,7 +414,12 @@ def test_targeted_source_revisit_uses_requested_portion_only(tmp_path):
         "references_available": False,
     }
     result = work.review(paper(), full, cards, screened)
-    assert result["level"] == "fulltext" and len(requests) == 1
+    assert result["level"] == "fulltext"
+    if not valid_location:
+        assert not requests
+        assert result["pairs"][0]["source_check_limited"] is True
+        return
+    assert len(requests) == 1
     assert len(requests[0]["source_portions"]) == 1
     assert len(requests[0]["source_portions"][0]["text"]) == llm.cfg.llm.chunk_chars
 

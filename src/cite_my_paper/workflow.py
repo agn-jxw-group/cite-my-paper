@@ -161,13 +161,17 @@ class Work:
                     raise RuntimeError("Full-text comparison omitted card IDs; retry pending")
                 requests = [p for p in answer["pairs"] if p.get("needs_source_check")]
                 if requests:
-                    locations = {loc for p in requests for loc in p["source_locations"]}
                     portions = {
                         p["location"]: p
                         for p in chunks(analysis_body(full, paper), self.llm.cfg.llm.chunk_chars)
                     }
-                    if not locations or not locations <= set(portions):
-                        raise RuntimeError("Source check requested without valid capsule locations")
+                    for pair in requests:
+                        locations = pair["source_locations"]
+                        if not locations or not set(locations) <= portions.keys():
+                            pair["source_check_limited"] = True
+                    requests = [p for p in requests if not p.get("source_check_limited")]
+                if requests:
+                    locations = {loc for p in requests for loc in p["source_locations"]}
                     targeted = self.llm.ask(
                         "Resolve these comparison uncertainties using ONLY the requested original source portions. "
                         "Return exactly one pair per requested paper_id, preserve scientific caveats and exact "
