@@ -19,7 +19,7 @@ flowchart TD
     D[Manual date range or daily timer] --> E[Fetch arXiv titles and abstracts]
     C --> F[LLM screens by direction and subtopic]
     E --> F
-    F --> G[Read relevant papers using arXiv HTML]
+    F --> G[Read arXiv HTML or the same revision in PDF]
     G --> H[Compare contributions and check references]
     H --> I[Rank strong matches within each direction]
     I --> J[Save full report, contacts, drafts and token usage]
@@ -253,7 +253,20 @@ Recommendations distinguish:
 
 Relevance measures the scientific connection. Contact value measures how useful your contribution could be to the new paper's argument, comparison, or method. Contact suggestions require contact value of at least 2 on the same strong match.
 
-Citation labels are `cited`, `not_found`, or `unknown`. Contacts show the name, email, and affiliation available in the paper itself. New papers are read through arXiv HTML; this workflow does not download PDFs.
+Citation labels are `cited`, `not_found`, or `unknown`. Contacts show the name, email, and affiliation available in the paper itself. CMP reads arXiv HTML first. If the HTML is missing or unreadable, it downloads the same revision as a PDF and uses Poppler's `pdftotext` (install `poppler-utils` on Ubuntu or `poppler` with Homebrew). PDF citations without a verified identifier or title match remain `unknown`.
+
+### Resume incomplete reviews
+
+CMP keeps successful comparisons and retries missing decisions in smaller batches. Daily runs resume pending reviews. Three separate run days with paper-specific failures move a paper to **Failed**. Network outages and throttling do not count toward that limit. The attachment lists unresolved papers and the latest error.
+
+```bash
+cite-my-paper digest retry
+cite-my-paper digest retry --id 2611.38152v2
+cite-my-paper digest retry --from 2026-12-07 --to 2026-12-13
+cite-my-paper digest retry --failed
+```
+
+These commands use saved metadata for the latest revision, skip completed papers, and never send email. The default retries pending work. Use `--failed` for failed papers only, or repeat `--id` to select specific unresolved papers. Retry reports and usage are saved under `output/runs/<timestamp>_retry/`. Regenerate a weekly preview to include recovered results. Weekly token totals cover daily runs only.
 
 ## 5. Send the digest to yourself
 

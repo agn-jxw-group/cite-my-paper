@@ -158,10 +158,11 @@ def test_missing_card_id_retried_without_repeating_complete_batches(tmp_path):
     llm.omit = True
     work = Work(tmp_path, llm)
     result = work.screening(paper(), cards, {"AGN": snapshot})
-    assert not result["complete"] and len(result["pending_batches"]) == 1
+    assert result["complete"]
+    assert [len(p["authored_cards"]) for s, p in llm.calls if s == "Screening"] == [6, 1, 6, 6, 2]
     before = len(llm.calls)
     result = work.screening(paper(), cards, {"AGN": snapshot})
-    assert result["complete"] and len(llm.calls) == before + 1
+    assert result["complete"] and len(llm.calls) == before
     assert any(
         json.loads(p.read_text())["status"] == "complete" for p in (tmp_path / "state/work").glob("*.json")
     )
@@ -179,11 +180,12 @@ def test_capsule_once_per_incoming_and_comparison_resume(tmp_path):
     }
     llm.omit = True
     partial = work.review(paper(), full, cards, screened)
-    assert partial["level"].startswith("partial") and not partial["coverage"]["complete"]
+    assert partial["level"] == "fulltext"
+    assert [len(p["authored_cards"]) for s, p in llm.calls if s == "Analysis"] == [6, 1, 6, 6, 2]
     before = len(llm.calls)
     result = work.review(paper(), full, cards, screened)
     assert result["level"] == "fulltext" and len(result["pairs"]) == 20
-    assert len(llm.calls) == before + 1
+    assert len(llm.calls) == before
     assert sum(s == "CapsuleNotes" for s, _ in llm.calls) == 1
     assert all("FULL_BODY_SENTINEL" not in json.dumps(p) for s, p in llm.calls if s == "Analysis")
     assert all(p["citation"]["status"] == "unknown" for p in result["pairs"])

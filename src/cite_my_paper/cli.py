@@ -122,6 +122,44 @@ def run(
         execute(root, cfg, start=start, end=end, daily=daily, topic=topic, send=send_email, fresh=fresh)
 
 
+@digest_cli.command("retry")
+def retry(
+    ids: Annotated[list[str] | None, typer.Option("--id")] = None,
+    from_: Annotated[str | None, typer.Option("--from")] = None,
+    to: Annotated[str | None, typer.Option("--to")] = None,
+    failed: bool = False,
+    root: Path = Path("."),
+):
+    """Resume pending saved papers without email. Use --failed for failed papers only."""
+    from .queue_state import history, latest_rows, status
+    from .arxiv import in_dates
+
+    root, cfg = setup(root)
+    start = date.fromisoformat(from_) if from_ else date.min
+    end = date.fromisoformat(to) if to else date.max
+    if start > end:
+        raise typer.BadParameter("--from must not exceed --to")
+    with lock(root):
+        store = Store(root)
+        selected = []
+        for row in latest_rows(store, cfg):
+            paper = json.loads(row["data"])
+            if ids and row["id"] not in ids and paper["base_id"] not in ids:
+                continue
+            if status(row) != "Pending" or not in_dates(paper, start, end, cfg.arxiv.include_revisions):
+                continue
+            is_failed = history(store, row).get("status") == "Failed"
+            if failed and not is_failed or is_failed and not (failed or ids):
+                continue
+            selected.append(paper)
+        if not selected:
+            typer.echo("No matching unresolved papers.")
+            return
+        days = [date.fromisoformat(p["updated"][:10]) for p in selected]
+        typer.echo(f"Retrying {len(selected)} saved papers")
+        execute(root, cfg, start=min(days), end=max(days), retry_papers=selected)
+
+
 @digest_cli.command("weekly")
 def weekly(
     week_start: str | None = None,

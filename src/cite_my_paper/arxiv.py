@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+
+import httpx
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -115,6 +118,13 @@ def discover(root: Path, cfg: Config, net: Network, start: date, end: date):
     return result
 
 
+def safe_join(url, href):
+    try:
+        return urljoin(url, href)
+    except ValueError:
+        return ""
+
+
 def parse_html(html: str, url: str):
     soup = BeautifulSoup(html, "html.parser")
     for el in soup.select("script, style, nav, header, footer"):
@@ -141,7 +151,10 @@ def parse_html(html: str, url: str):
         sections = [{"title": "Full text", "anchor": "", "text": article.get_text(" ", strip=True)}]
     refs = article.select(".ltx_bibitem")
     references = [
-        {"text": x.get_text(" ", strip=True), "links": [urljoin(url, a["href"]) for a in x.select("a[href]")]}
+        {
+            "text": x.get_text(" ", strip=True),
+            "links": [safe_join(url, a["href"]) for a in x.select("a[href]")],
+        }
         for x in refs
     ]
     contacts = []
@@ -220,14 +233,24 @@ def fulltext(root: Path, net: Network, paper):
         cached = json.loads((folder / "sections.json").read_text())
         if cached.get("parser_version") == 4:
             return cached
-        if (folder / "source.html").exists():
-            data = parse_html((folder / "source.html").read_text(), cached["url"])
-            (folder / "paper.md").write_text(data["text"])
-            save(folder / "sections.json", data)
-            return data
+    try:
+        data = html_source(folder, net, paper)
+    except (httpx.HTTPStatusError, ValueError) as exc:
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (404, 410):
+            raise
+        data = pdf_source(folder, net, paper)
+    (folder / "paper.md").write_text(data["text"])
+    save(folder / "sections.json", data)
+    return data
+
+
+def html_source(folder, net, paper):
+    source = folder / "source.html"
+    if source.exists():
+        return parse_html(source.read_text(), "https://arxiv.org/html/" + paper["id"])
     abs_response = net.request("GET", paper["url"], arxiv=True)
     soup = BeautifulSoup(abs_response.text, "html.parser")
-    links = [urljoin(paper["url"], a["href"]) for a in soup.select("a[href]") if "/html/" in a["href"]]
+    links = [safe_join(paper["url"], a["href"]) for a in soup.select("a[href]") if "/html/" in a["href"]]
     url = next(
         (
             u
@@ -242,9 +265,73 @@ def fulltext(root: Path, net: Network, paper):
     response = net.request("GET", url, arxiv=True)
     data = parse_html(response.text, url)
     (folder / "source.html").write_text(response.text)
-    (folder / "paper.md").write_text(data["text"])
-    save(folder / "sections.json", data)
     return data
+
+
+def pdf_source(folder, net, paper):
+    ident = paper["id"]
+    if not re.search(r"v\d+$", ident):
+        raise ValueError("PDF fallback requires a versioned arXiv ID")
+    url = "https://arxiv.org/pdf/" + ident
+    path = folder / "source.pdf"
+    if not path.exists():
+        response = net.request("GET", url, arxiv=True)
+        if not response.content.startswith(b"%PDF-") or not response.url.path.removesuffix(".pdf").endswith(
+            "/" + ident
+        ):
+            raise ValueError("Expected the requested arXiv PDF version")
+        temp = path.with_suffix(".tmp")
+        temp.write_bytes(response.content)
+        temp.replace(path)
+    try:
+        raw = subprocess.run(
+            ["pdftotext", "-enc", "UTF-8", str(path), "-"], capture_output=True, check=True, timeout=90
+        ).stdout.decode("utf-8")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("PDF text extraction failed") from exc
+    return parse_pdf_text(raw, url)
+
+
+def parse_pdf_text(raw, url):
+    stamp = re.search(r"arXiv:\s*(\d{4}\.\d{4,5}v\d+)\s*\[", raw[:3000])
+    if stamp and not url.endswith("/" + stamp[1]):
+        raise ValueError("PDF identifier does not match the requested revision")
+    parts = re.split(r"(?im)^\s*(?:\d+\.?\s+)?(?:references|bibliography)\s*$", raw, maxsplit=1)
+    body = parts[0].strip()
+    if len(body) < 500:
+        raise ValueError("PDF has no usable text layer")
+    refs = []
+    if len(parts) == 2:
+        bibliography, *appendix = re.split(r"(?im)(?=^APPENDIX(?:\s+[A-Z])?\b)", parts[1], maxsplit=1)
+        if appendix:
+            body += "\n" + appendix[0]
+        entries = re.split(r"\n(?=\s*(?:\[\d+\]|[A-Z][^\n,]{1,35},\s+[A-Z]\.))", bibliography)
+        refs = [{"text": " ".join(e.split()), "links": []} for e in entries if e.strip()]
+    contacts = []
+    first = body.split("\f")[0][:6000]
+    for email in sorted(set(re.findall(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", first))):
+        line = next(line for line in first.splitlines() if email in line)
+        name = re.search(r"(?i)corresponding author:\s*([^<(,]+?)\s*[<(]", line)
+        contacts.append(
+            {
+                "email": email,
+                "author": name[1] if name else "",
+                "affiliation": "",
+                "source": url,
+                "context": line,
+                "corresponding_explicit": "correspond" in line.lower(),
+            }
+        )
+    return {
+        "parser_version": 4,
+        "source_format": "pdf",
+        "url": url,
+        "text": body,
+        "sections": [{"title": "Full text", "anchor": "", "kind": "body", "text": body}],
+        "references": refs,
+        "references_available": bool(refs),
+        "contacts": contacts,
+    }
 
 
 def norm_title(text):
@@ -265,6 +352,8 @@ def check_citation(card, full):
             or (len(norm_title(card["title"])) > 25 and norm_title(card["title"]) in normalized)
         ):
             return {"status": "cited", "evidence": ref["text"]}
+    if full.get("source_format") == "pdf":
+        return {"status": "unknown", "evidence": "No verified identifier or title in PDF references"}
     # Author-year alone is ambiguous; do not claim absence when such a reference exists.
     first_author = card.get("authors", [""])[0] if card.get("authors") else ""
     surname = (

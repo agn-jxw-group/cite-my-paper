@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, create_model, field_validator
 
+from .recovery import recover
 from .core import PROMPT_VERSION, Config, LLM, digest, save
 from .retrieval import RetrievalIndex
 
@@ -265,7 +266,8 @@ def screen(llm: LLM, papers, cards):
         | {"candidate_ids": [to_alias[i] for i in sorted(allowed_by_paper[p["id"]])]}
         for p in papers
     ]
-    result = llm.ask(
+    result = recover(
+        llm,
         "Screen EVERY supplied new paper against our authored cards. Return one item per incoming ID. "
         "Use English, with each reason under 60 words. Score relevance: 0=unrelated, 1=generic background, "
         "2=concrete indirect scientific link, 3=direct contribution-level link, 4=central shared problem. "

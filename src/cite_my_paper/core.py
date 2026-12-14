@@ -467,6 +467,6 @@ class LLM:
                     self.root / "cache/invalid" / f"{cache_key}.json",
                     {"purpose": purpose, "output": text, "finish": data["choices"][0].get("finish_reason")},
                 )
-                if attempt == 2:
+                if attempt == 2 or schema.__name__ in {"Routing", "Screening", "CapsuleNotes", "Analysis"}:
                     raise RuntimeError(f"Invalid structured model output: {purpose}") from None
         raise RuntimeError("LLM retry exhausted")

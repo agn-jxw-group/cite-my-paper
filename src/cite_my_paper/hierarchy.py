@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from .recovery import recover
 from .core import PROMPT_VERSION, digest, save, utcnow
 from .science import build_library, load_library
 
@@ -374,7 +375,8 @@ def route(llm, paper, snapshots):
         decisions = {}
         for offset in range(0, len(nodes), 8):
             packet = nodes[offset : offset + 8]
-            result = llm.ask(
+            result = recover(
+                llm,
                 "Route this new abstract against EVERY supplied research summary. Return exactly one "
                 "decision per ID: match, uncertain, or no. Keep broad physical comparisons, disagreements "
                 "and specialized methods. Shared generic statistics or instruments alone is no. "

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from .recovery import recover
 from .core import PROMPT_VERSION, digest, save, utcnow
 from .hierarchy import route
 from .retrieval import RetrievalIndex
@@ -68,14 +69,18 @@ class Work:
                 )
                 matches.extend(answer["matches"])
                 checked.extend(batch_ids)
-            except Exception:
+            except Exception as exc:
+                from .pipeline import safe_error
+
                 failures.append(batch_ids)
+                failure_reason = safe_error(exc)
         return {
             "id": paper["id"],
             "matches": matches,
             "retrieved_ids": sorted(ids),
             "checked_ids": checked,
             "pending_batches": failures,
+            "failure_reason": failure_reason if failures else "",
             "complete": not failures,
             "routing": routing,
         }
@@ -87,7 +92,8 @@ class Work:
         for part in parts:
 
             def extract(part=part):
-                result = self.llm.ask(
+                result = recover(
+                    self.llm,
                     "Read this scientific text into a reusable English evidence capsule. Preserve "
                     "physical questions, populations, measurements, mechanisms, methods, comparisons "
                     "and limitations, including negative findings. Include exact short quotes and "
@@ -124,7 +130,8 @@ class Work:
             batch_ids = [c["paper_id"] for c in batch]
 
             def compare(batch=batch, batch_ids=batch_ids):
-                answer = self.llm.ask(
+                answer = recover(
+                    self.llm,
                     "Compare the reusable scientific evidence capsule with EVERY authored card. "
                     "Return exactly one pair per supplied paper_id, including unrelated assessments. "
                     "Set uncertain=true only when the specific scientific link itself is unclear. "
@@ -172,7 +179,8 @@ class Work:
                     requests = [p for p in requests if not p.get("source_check_limited")]
                 if requests:
                     locations = {loc for p in requests for loc in p["source_locations"]}
-                    targeted = self.llm.ask(
+                    targeted = recover(
+                        self.llm,
                         "Resolve these comparison uncertainties using ONLY the requested original source portions. "
                         "Return exactly one pair per requested paper_id, preserve scientific caveats and exact "
                         "evidence locations. Set needs_source_check=false when resolved; otherwise keep true. "
@@ -213,8 +221,11 @@ class Work:
                     }
                     pairs.append(pair)
                 checked.extend(batch_ids)
-            except Exception:
+            except Exception as exc:
+                from .pipeline import safe_error
+
                 failed.append(batch_ids)
+                failure_reason = safe_error(exc)
         complete = not failed
         return {
             "paper": paper,
@@ -222,6 +233,7 @@ class Work:
             "summary": summary or capsule["parts"][0]["findings"][0],
             "pairs": pairs,
             "contacts": full["contacts"],
+            "source_format": full.get("source_format", "html"),
             "suggested_message": "",
             "directions": screening["routing"]["directions"],
             "coverage": {
@@ -229,6 +241,7 @@ class Work:
                 "complete": complete,
                 "checked_ids": checked,
                 "pending_batches": failed,
+                "failure_reason": failure_reason if failed else "",
                 "references_checked_separately": True,
                 "per_direction": {
                     d: {

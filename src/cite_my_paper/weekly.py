@@ -3,7 +3,6 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 import json
-import re
 import time
 
 from .arxiv import in_dates, matches_categories
@@ -11,7 +10,7 @@ from .core import Store, digest, lock, save, utcnow
 from .group_library import GROUP_STATE, topic_slug
 from .pipeline import abstract_analysis
 from .reporting import mail_settings, report, send_mail
-from .science import passes_screen
+from .queue_state import counts, history, issue, status, version, ready_analysis
 
 
 def week_bounds(start=None, today=None):
@@ -74,34 +73,44 @@ def weekly_runs(root, cfg, start, end):
     return sorted(str(d) for d in days - covered), usage, catchup, pending_before
 
 
-def ready_analysis(row):
-    return bool(row.get("level") == "fulltext" and row.get("coverage", {}).get("complete", True))
-
-
-def prepare_rows(store, cfg, start, end, catchup, pending_before):
+def prepare_rows(store, cfg, start, end, catchup, pending_before, audit=None):
+    if audit is None:
+        audit = {}
+    issues, recovered, superseded = [], [], []
     versions = defaultdict(list)
     for row in store.rows():
         paper = json.loads(row["data"])
-        if matches_categories(paper, cfg.arxiv.categories):
+        if paper["updated"][:10] <= str(end) and matches_categories(paper, cfg.arxiv.categories):
             versions[paper["base_id"]].append(row)
     current, earlier = [], []
     in_week = pending = backlog = 0
     for group in versions.values():
-        group.sort(key=lambda row: int((re.search(r"v(\d+)$", row["id"]) or [None, 0])[1]), reverse=True)
+        group.sort(key=version, reverse=True)
         scoped = [
             row for row in group if in_dates(json.loads(row["data"]), start, end, cfg.arxiv.include_revisions)
         ]
+        tracked = [r for r in group if r["id"] in catchup | pending_before]
         if scoped:
             in_week += 1
-        elif not any(r["id"] in catchup | pending_before for r in group):
+        elif not tracked:
             continue
-        options = scoped or [r for r in group if r["id"] in catchup | pending_before]
+        latest = group[0]
+        incomplete = status(latest) == "Pending"
+        if not incomplete:
+            superseded.extend(r["id"] for r in tracked if r != latest and r["id"] in pending_before)
+        if not scoped and latest not in tracked:
+            continue
+        options = scoped or tracked
         latest = options[0]
         screen = json.loads(latest["screened"] or "null") or {}
         analysis = json.loads(latest["analysis"] or "null") or {}
-        wanted = any(passes_screen(m) or m.get("uncertain") for m in screen.get("matches", []))
-        complete = bool(screen and screen.get("complete") and not screen.get("paused_directions"))
-        incomplete = not complete or (wanted and not ready_analysis(analysis))
+        complete = bool(screen and screen.get("complete", True) and not screen.get("paused_directions"))
+        incomplete = status(latest) == "Pending"
+        item = history(store, latest)
+        if incomplete:
+            issues.append(issue(latest, item, bool(scoped)))
+        elif latest["id"] in catchup | pending_before or item.get("recovered_at"):
+            recovered.append(latest["id"])
         if scoped:
             pending += incomplete
         else:
@@ -114,11 +123,14 @@ def prepare_rows(store, cfg, start, end, catchup, pending_before):
             )
         if reviewed:
             (current if scoped else earlier).append(reviewed)
-        elif incomplete or wanted:
+        elif incomplete:
             record = analysis or abstract_analysis(json.loads(latest["data"]), {"matches": [], **screen})
             if not complete and not analysis:
                 record["level"] = "screening pending"
             (current if scoped else earlier).append(record)
+    audit.update(
+        **counts(issues), recovered=len(recovered), recovered_ids=recovered, superseded_ids=superseded
+    )
     return current + earlier, in_week, pending, backlog
 
 
@@ -138,7 +150,8 @@ def build_weekly(root, cfg, start, end, send=False):
             return folder
 
     missing, usage, catchup, pending_before = weekly_runs(root, cfg, start, end)
-    rows, count, pending, backlog = prepare_rows(store, cfg, start, end, catchup, pending_before)
+    audit = {}
+    rows, count, pending, backlog = prepare_rows(store, cfg, start, end, catchup, pending_before, audit)
     directions = {}
     for path in (root / "index/directions").glob("*/status.json"):
         status = json.loads(path.read_text())
@@ -153,7 +166,7 @@ def build_weekly(root, cfg, start, end, send=False):
     from .references import read_references
 
     run = dict(
-        status="completed_with_errors" if missing or pending else "completed",
+        status="completed_with_errors" if missing or pending or backlog else "completed",
         created=utcnow(),
         start=str(start),
         end=str(end),
@@ -165,11 +178,9 @@ def build_weekly(root, cfg, start, end, send=False):
         config=cfg.model_dump(),
         discovered=count,
         queued=len(rows),
-        pending=pending + backlog,
-        digest_pending=pending,
-        backlog_pending=backlog,
+        **audit,
         fulltext=sum(ready_analysis(row) for row in rows),
-        errors=len(missing) + pending,
+        errors=len(missing) + pending + backlog,
         directions=directions,
         topic_labels=topic_labels,
         direction_pending={},

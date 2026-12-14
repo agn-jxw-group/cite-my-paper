@@ -8,6 +8,7 @@ from pathlib import Path
 from .arxiv import discover, fulltext, matches_categories, expand_categories, in_dates
 from .core import PROMPT_VERSION, Config, LLM, Network, Store, digest, jsonl, save, utcnow
 from .reporting import report, send_mail, signature, direction_selections, digest_rows
+from .queue_state import counts, history, issue, latest_rows, record, status as queue_status
 from .usage import usage_by_stage
 from .policy import contact_pair, main_pairs
 from .science import draft_message, passes_screen
@@ -64,14 +65,28 @@ def abstract_analysis(paper, screened):
 
 
 def execute(
-    root: Path, cfg: Config, *, start=None, end=None, daily=False, topic=None, send=False, fresh=False
+    root: Path,
+    cfg: Config,
+    *,
+    start=None,
+    end=None,
+    daily=False,
+    topic=None,
+    send=False,
+    fresh=False,
+    retry_papers=None,
 ):
     store = Store(root)
+    if retry_papers is not None and (daily or send):
+        raise ValueError("Recovery runs cannot send email or change daily discovery")
     start, end = date_range(start, end, daily, store, cfg)
     folder = (
         root
         / "output/runs"
-        / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ("_daily" if daily else "_manual"))
+        / (
+            datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            + ("_daily" if daily else "_retry" if retry_papers is not None else "_manual")
+        )
     )
     folder.mkdir(parents=True)
     run = {
@@ -117,8 +132,12 @@ def execute(
     try:
         from .discovery_retry import discover_with_retry
 
-        found = discover_with_retry(root, cfg, net, start, end, discover_fn=discover)
-        run["discovery_status"] = "completed"
+        found = (
+            retry_papers
+            if retry_papers is not None
+            else discover_with_retry(root, cfg, net, start, end, discover_fn=discover)
+        )
+        run["discovery_status"] = "saved" if retry_papers is not None else "completed"
         run["digest_discovered"] = (
             sum(in_dates(p, end, end, cfg.arxiv.include_revisions) for p in found) if daily else len(found)
         )
@@ -138,30 +157,32 @@ def execute(
     jsonl(folder / "discovered.jsonl", found)
     selected_ids = {p["id"] for p in found}
 
-    def unfinished(row):
-        screened = json.loads(row["screened"]) if row["screened"] else None
-        prior = json.loads(row["analysis"]) if row["analysis"] else None
-        if not screened or not screened.get("complete", True) or screened.get("paused_directions"):
-            return True
-        if prior and prior.get("level") == "fulltext":
-            return row["notified"] != signature(prior)
-        return any(passes_screen(m) for m in screened["matches"])
-
-    rows = [
-        r
-        for r in store.rows()
-        if (r["id"] in selected_ids or (daily and unfinished(r)))
-        and matches_categories(json.loads(r["data"]), cfg.arxiv.categories)
-    ]
-    if daily:
-        latest = {}
-        for row in rows:
-            paper = json.loads(row["data"])
-            base = paper.get("base_id", paper["id"])
-            current = latest.get(base)
-            if current is None or paper["updated"] > json.loads(current["data"])["updated"]:
-                latest[base] = row
-        rows = list(latest.values())
+    rows, held, recovering = [], [], set()
+    for row in latest_rows(store, cfg) if daily else store.rows():
+        if not matches_categories(json.loads(row["data"]), cfg.arxiv.categories):
+            continue
+        pending = queue_status(row) == "Pending"
+        if (
+            daily
+            and pending
+            and row["context"] == context
+            and history(store, row).get("status") == "Failed"
+            and not fresh
+        ):
+            held.append(row)
+            continue
+        if row["id"] not in selected_ids:
+            if not daily:
+                continue
+            if not pending:
+                prior = json.loads(row["analysis"] or "null")
+                if not cfg.email.enabled or not prior or row["notified"] == signature(prior):
+                    continue
+        if pending and (retry_papers is not None or row["context"]):
+            recovering.add(row["id"])
+        rows.append(row)
+    attempted_ids = set()
+    sources = {}
     for row in rows:
         prior = json.loads(row["analysis"]) if row["analysis"] else None
         historical_complete = (
@@ -189,30 +210,36 @@ def execute(
         }
         for future in as_completed(futures):
             row = futures[future]
+            attempted_ids.add(row["id"])
             try:
                 result = future.result()
                 result["paused_directions"] = [d for d, s in statuses.items() if s["status"] == "paused"]
+                if row["id"] in recovering:
+                    row["analysis"] = None
+                    store.update(row["id"], analysis=None)
                 store.update(row["id"], screened=result)
                 row["screened"] = json.dumps(result)
                 if not result["complete"]:
-                    errors.append({"stage": "screen", "id": row["id"], "error": "Card batches pending retry"})
+                    errors.append(
+                        {
+                            "stage": "screen",
+                            "id": row["id"],
+                            "error": result.get("failure_reason") or "Card batches pending retry",
+                        }
+                    )
                 print(f"Screened {row['id']}", flush=True)
             except Exception as exc:
                 errors.append({"stage": "screen", "id": row["id"], "error": safe_error(exc)})
     screens = []
     candidates = []
-    pending = sum(
-        not r["screened"]
-        or not json.loads(r["screened"])
-        or not json.loads(r["screened"]).get("complete", True)
-        for r in rows
-    )
     for row in rows:
         screening = json.loads(row["screened"]) if row["screened"] else None
         if not screening:
             continue
         screens.append(screening)
-        if any(passes_screen(m) or m.get("uncertain") for m in screening["matches"]):
+        if screening.get("complete", True) and any(
+            passes_screen(m) or m.get("uncertain") for m in screening["matches"]
+        ):
             candidates.append((row, screening))
     candidates.sort(
         key=lambda x: max(((m["relevance"], m["contact_value"]) for m in x[1]["matches"]), default=(0, 0)),
@@ -225,7 +252,8 @@ def execute(
     cursor = store.get("direction_queue_cursor", 0) % max(1, len(order))
     order = order[cursor:] + order[:cursor]
     candidates = fair_order(candidates, order)
-    store.set("direction_queue_cursor", cursor + 1)
+    if retry_papers is None:
+        store.set("direction_queue_cursor", cursor + 1)
     jsonl(folder / "screening.jsonl", screens)
     jsonl(folder / "retrieval.jsonl", [s.get("routing", {}) for s in screens])
     results = []
@@ -250,11 +278,14 @@ def execute(
             if attempted >= cfg.limits.max_fulltext_reviews_per_run:
                 continue
             attempted += 1
+            attempted_ids.add(paper["id"])
             store.set("attempt:" + context + ":" + paper["id"], utcnow())
             print(f"Fetching HTML {paper['id']}: {paper['title']}", flush=True)
             try:
                 # All arXiv calls stay on this one thread and shared rate limiter.
                 full = fulltext(root, net, paper)
+                sources[paper["id"]] = full.get("source_format", "html")
+                job["result"]["source_format"] = sources[paper["id"]]
                 futures[pool.submit(work.review, paper, full, cards, screening)] = job
             except Exception as exc:
                 errors.append({"stage": "fulltext", "id": paper["id"], "error": safe_error(exc)})
@@ -267,7 +298,8 @@ def execute(
                         {
                             "stage": "analysis",
                             "id": job["paper"]["id"],
-                            "error": "Comparison batches pending retry",
+                            "error": job["result"]["coverage"].get("failure_reason")
+                            or "Comparison batches pending retry",
                         }
                     )
             except Exception as exc:
@@ -276,8 +308,6 @@ def execute(
             job["row"]["analysis"] = json.dumps(job["result"])
     for job in jobs:
         result, row = job["result"], job["row"]
-        if result["level"] != "fulltext":
-            pending += 1
         if not (daily and row["notified"] == signature(result)):
             results.append(result)
     candidate_ids = {row["id"] for row, _ in candidates}
@@ -318,49 +348,48 @@ def execute(
     for job in jobs:
         store.update(job["paper"]["id"], analysis=job["result"])
         job["row"]["analysis"] = json.dumps(job["result"])
-    pending_ids = {
-        r["id"]
-        for r in rows
-        if not r["screened"]
-        or not json.loads(r["screened"])
-        or not json.loads(r["screened"]).get("complete", True)
-        or json.loads(r["screened"]).get("paused_directions")
-    }
-    pending_ids.update(j["paper"]["id"] for j in jobs if j["result"]["level"] != "fulltext")
-    pending = len(pending_ids)
-    digest_pending = (
-        sum(
-            r["id"] in pending_ids and in_dates(json.loads(r["data"]), end, end, cfg.arxiv.include_revisions)
-            for r in rows
+    problems = {e["id"]: e for e in errors if e["stage"] in ("analysis", "fulltext", "screen")}
+    queue, issues, recovered = [], [], []
+    for row in rows + held:
+        ident = row["id"]
+        item = record(
+            store,
+            row,
+            problems.get(ident),
+            cfg.schedule.timezone,
+            ident in attempted_ids,
+            ident in recovering,
         )
-        if daily
-        else pending
-    )
-    jsonl(
-        folder / "queue.jsonl",
-        [
+        if item["status"] in ("Pending", "Failed"):
+            current = not daily or in_dates(json.loads(row["data"]), end, end, cfg.arxiv.include_revisions)
+            issues.append(issue(row, item, current))
+        elif ident in recovering:
+            recovered.append(ident)
+        queue.append(
             {
-                "id": r["id"],
-                "pending": r["id"] in pending_ids,
-                "context": r["context"],
-                "screening": json.loads(r["screened"]) if r["screened"] else None,
+                "id": ident,
+                "pending": item["status"] in ("Pending", "Failed"),
+                "status": item["status"],
+                "context": row["context"],
+                "screening": json.loads(row["screened"] or "null"),
             }
-            for r in rows
-        ],
-    )
+        )
+    jsonl(folder / "queue.jsonl", queue)
     run.update(
-        status="completed_with_errors" if errors else "completed",
+        status="completed_with_errors"
+        if errors or any(i["status"] == "Failed" for i in issues)
+        else "completed",
         discovered=len(found),
         queued=len(candidates),
         fulltext=sum(r["level"] == "fulltext" for r in results),
-        pending=pending,
-        digest_pending=digest_pending,
-        backlog_pending=pending - digest_pending,
+        **counts(issues),
+        recovered=len(recovered),
+        recovered_ids=recovered,
         errors=len(errors),
         model=llm.model,
         usage=llm.usage,
         usage_by_stage=usage_by_stage(llm.usage),
-        direction_pending={d: sum(pending_for_direction(r, d) for r in rows) for d in snapshots},
+        direction_pending={d: sum(pending_for_direction(r, d) for r in rows + held) for d in snapshots},
     )
     run["direction_pending"].update({d: len(rows) for d, s in statuses.items() if s["status"] == "paused"})
     save(folder / "run.json", run)

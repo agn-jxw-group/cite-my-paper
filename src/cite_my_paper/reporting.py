@@ -113,8 +113,11 @@ def review_status(run):
     if run.get("discovery_status") == "failed":
         return "INCOMPLETE", "Discovery failed. See the attached report for details."
     missing = run.get("missing_dates", [])
-    if pending or paused or missing:
+    failed = run.get("failed", 0)
+    if pending or paused or missing or failed:
         notice = f"Review incomplete for this digest: {pending} paper(s) still pending."
+        if failed:
+            notice += f" {failed} failed after repeated attempts. See the attachment for details."
         if missing:
             notice += " Discovery coverage missing for UTC dates: " + ", ".join(missing) + "."
         if paused:
@@ -420,7 +423,8 @@ def render_email(folder, run, selections, cfg=None):
     if run.get("mode"):
         lines += [run["mode"]]
     lines += [
-        f"{len(total)} unique selected papers; {run['pending']} pending.",
+        f"{len(total)} unique selected papers; {run['pending']} pending, {run.get('failed', 0)} failed, {run.get('recovered', 0)} recovered.",
+        notice,
         "Full evidence, contacts and suggested messages: attached HTML report.",
         "",
     ]
