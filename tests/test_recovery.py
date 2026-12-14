@@ -159,3 +159,73 @@ def test_uncertain_is_pending():
         )
         == "Pending"
     )
+
+
+def test_invalid_connection_type_preserves_valid_rows():
+    from cite_my_paper.recovery import valid_items
+
+    broken = {**pair("b"), "connection_type": "wrong"}
+    doc = {"summary": "x", "pairs": [pair("a"), broken, pair("b"), pair("c")]}
+    result = valid_items(json.dumps(doc), Analysis)
+    assert [p.paper_id for p in result.pairs] == ["a", "c"]
+    assert result.suggested_message == ""
+    assert valid_items(json.dumps(doc)[:-1], Analysis) is None
+
+
+def test_manual_recovery_closes_backlog_without_crediting_discovery(tmp_path):
+    from cite_my_paper.weekly import weekly_runs
+    from cite_my_paper.core import save, jsonl
+
+    cfg = Config()
+    for suffix, day in [("daily", "2026-12-01"), ("retry", "2026-12-08")]:
+        folder = tmp_path / "output/runs" / (day + "_" + suffix)
+        save(
+            folder / "run.json",
+            dict(
+                created=day,
+                status="completed",
+                config=cfg.model_dump(),
+                digest_date=day,
+                usage=[{}],
+                discovery_status="saved",
+            ),
+        )
+        jsonl(folder / "queue.jsonl", [{"id": "abc", "pending": suffix == "daily"}])
+    missing, usage, catchup, pending = weekly_runs(tmp_path, cfg, date(2026, 12, 7), date(2026, 12, 13))
+    assert len(missing) == 7 and not usage and catchup == {"abc"} and not pending
+    assert weekly_runs(tmp_path, cfg, date(2026, 12, 14), date(2026, 12, 20))[2:] == (set(), set())
+
+
+def test_retry_command_resumes_latest_version_without_discovery_or_email(
+    tmp_path, monkeypatch, offline_routing
+):
+    from conftest import sync_result
+    from test_hierarchy import card
+    from cite_my_paper import pipeline
+
+    store = Store(tmp_path)
+    store.upsert(paper())
+    store.upsert(paper(2, "2026-12-03"))
+    store.set("discovered_until", "2026-12-12")
+    monkeypatch.setattr(pipeline, "sync_library", lambda *args: sync_result([card(1)]))
+    monkeypatch.setattr(pipeline, "LLM", lambda *args, **kw: FakeLLM())
+    discover = Mock(side_effect=AssertionError())
+    mail = Mock(side_effect=AssertionError())
+    monkeypatch.setattr(pipeline, "discover", discover)
+    monkeypatch.setattr(pipeline, "send_mail", mail)
+    monkeypatch.setattr(
+        "cite_my_paper.workflow.screen", lambda llm, ps, cs: {p["id"]: {"matches": []} for p in ps}
+    )
+    args = ["digest", "retry", "--root", str(tmp_path), "--id", "2611.34789"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.exception
+    folder = next((tmp_path / "output/runs").glob("*_retry"))
+    queue = [json.loads(line) for line in (folder / "queue.jsonl").read_text().splitlines()]
+    assert [(i["id"], i["status"]) for i in queue] == [
+        (paper(2)["id"], "Screened out"),
+        (paper()["id"], "Superseded"),
+    ]
+    assert store.get("discovered_until") == "2026-12-12"
+    assert "No matching" in CliRunner().invoke(app, args).output
+    discover.assert_not_called()
+    mail.assert_not_called()

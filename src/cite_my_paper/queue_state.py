@@ -56,10 +56,10 @@ def record(store, row, problem, timezone, attempted, was_pending):
             item.update(stage=problem["stage"], reason=problem["error"])
             # Only count paper-specific failures, never provider or connectivity errors.
             reason = problem["error"]
-            if reason.startswith(
+            if (
+                problem["stage"] == "fulltext" and reason.startswith(("HTTP 404", "HTTP 410"))
+            ) or reason.startswith(
                 (
-                    "HTTP 404",
-                    "HTTP 410",
                     "PDF ",
                     "Expected the requested",
                     "Routing coverage",

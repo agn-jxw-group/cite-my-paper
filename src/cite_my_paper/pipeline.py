@@ -8,7 +8,7 @@ from pathlib import Path
 from .arxiv import discover, fulltext, matches_categories, expand_categories, in_dates
 from .core import PROMPT_VERSION, Config, LLM, Network, Store, digest, jsonl, save, utcnow
 from .reporting import report, send_mail, signature, direction_selections, digest_rows
-from .queue_state import counts, history, issue, latest_rows, record, status as queue_status
+from .queue_state import counts, history, issue, latest_rows, record, ready_analysis, status as queue_status
 from .usage import usage_by_stage
 from .policy import contact_pair, main_pairs
 from .science import draft_message, passes_screen
@@ -128,7 +128,8 @@ def execute(
             PROMPT_VERSION,
         ]
     )
-    print(f"Discovering arXiv {start} through {end}", flush=True)
+    if retry_papers is None:
+        print(f"Discovering arXiv {start} through {end}", flush=True)
     try:
         from .discovery_retry import discover_with_retry
 
@@ -182,7 +183,6 @@ def execute(
             recovering.add(row["id"])
         rows.append(row)
     attempted_ids = set()
-    sources = {}
     for row in rows:
         prior = json.loads(row["analysis"]) if row["analysis"] else None
         historical_complete = (
@@ -201,6 +201,7 @@ def execute(
         if not r["screened"]
         or not json.loads(r["screened"])
         or not json.loads(r["screened"]).get("complete", True)
+        or json.loads(r["screened"]).get("paused_directions")
     ]
     with ThreadPoolExecutor(max_workers=cfg.llm.workers) as pool:
         futures = {
@@ -269,23 +270,22 @@ def execute(
                 "row": row,
                 "paper": paper,
                 "result": cached
-                if cached and cached.get("level") == "fulltext"
+                if cached and ready_analysis(cached)
                 else abstract_analysis(paper, screening),
             }
             jobs.append(job)
-            if cached and cached.get("level") == "fulltext":
+            if cached and ready_analysis(cached):
                 continue
             if attempted >= cfg.limits.max_fulltext_reviews_per_run:
                 continue
             attempted += 1
             attempted_ids.add(paper["id"])
             store.set("attempt:" + context + ":" + paper["id"], utcnow())
-            print(f"Fetching HTML {paper['id']}: {paper['title']}", flush=True)
+            print(f"Reading full text {paper['id']}: {paper['title']}", flush=True)
             try:
                 # All arXiv calls stay on this one thread and shared rate limiter.
                 full = fulltext(root, net, paper)
-                sources[paper["id"]] = full.get("source_format", "html")
-                job["result"]["source_format"] = sources[paper["id"]]
+                job["result"]["source_format"] = full.get("source_format", "html")
                 futures[pool.submit(work.review, paper, full, cards, screening)] = job
             except Exception as exc:
                 errors.append({"stage": "fulltext", "id": paper["id"], "error": safe_error(exc)})
@@ -374,6 +374,25 @@ def execute(
                 "screening": json.loads(row["screened"] or "null"),
             }
         )
+    if daily or retry_papers is not None:
+        completed = {
+            json.loads(r["data"]).get("base_id", r["id"]): r["id"]
+            for r in rows
+            if queue_status(r) != "Pending"
+        }
+        for old in store.rows():
+            base_id = json.loads(old["data"]).get("base_id")
+            if base_id in completed and old["id"] != completed[base_id] and queue_status(old) == "Pending":
+                queue.append(
+                    {
+                        "id": old["id"],
+                        "status": "Superseded",
+                        "replaced_by": completed[base_id],
+                        "pending": False,
+                        "context": old["context"],
+                        "screening": None,
+                    }
+                )
     jsonl(folder / "queue.jsonl", queue)
     run.update(
         status="completed_with_errors"

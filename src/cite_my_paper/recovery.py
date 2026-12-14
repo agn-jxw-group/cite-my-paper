@@ -4,7 +4,47 @@ from collections import Counter
 import json
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from .core import PROMPT_VERSION, digest, save
+
+
+def valid_items(text, schema):
+    """Keep individually validated rows from complete JSON; missing IDs are retried."""
+    kind = schema.__name__
+    if kind not in {"Analysis", "Screening", "Routing"}:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if kind == "Analysis":
+        # Drafts are generated separately after ranking.
+        data.setdefault("suggested_message", "")
+    try:
+        return schema.model_validate(data)
+    except ValidationError as exc:
+        errors = exc.errors()
+    field = {"Analysis": "pairs", "Routing": "decisions", "Screening": "matches"}[kind]
+    invalid = set()
+    for error in errors:
+        loc = error["loc"]
+        if kind == "Screening":
+            if loc[:2] != ("papers", 0) or len(data["papers"]) != 1:
+                return None
+            loc = loc[2:]
+        if len(loc) < 2 or loc[0] != field or not isinstance(loc[1], int):
+            return None
+        invalid.add(loc[1])
+    container = data["papers"][0] if kind == "Screening" else data
+    rows = container[field]
+    key = "id" if kind == "Routing" else "paper_id"
+    # A malformed duplicate also invalidates the other response to that ID.
+    conflicts = [r.get(key) for i, r in enumerate(rows) if i in invalid and isinstance(r, dict)]
+    container[field] = [r for i, r in enumerate(rows) if i not in invalid and r.get(key) not in conflicts]
+    return schema.model_validate(data)
 
 
 def recover(llm, purpose, payload, schema):
@@ -62,6 +102,11 @@ def recover(llm, purpose, payload, schema):
                         + json.dumps(group)
                         + ". Use uncertain when the connection is unclear. Keep explanations short."
                     )
+                    if not route:
+                        prompt += (
+                            " Use connection_type exactly as defined: direct_science, physical_mechanism, "
+                            "specific_method, generic_method or unrelated."
+                        )
                     request = {**payload, field: [x for x in payload[field] if x[key] in group]}
                     if screen:
                         request["new_papers"] = [{**payload["new_papers"][0], "candidate_ids": group}]

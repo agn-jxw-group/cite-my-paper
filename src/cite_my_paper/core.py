@@ -448,6 +448,21 @@ class LLM:
                 save(cache, result.model_dump())
                 return result
             except ValueError as exc:
+                if schema.__name__ in {"Routing", "Screening", "CapsuleNotes", "Analysis"}:
+                    from .recovery import valid_items
+
+                    save(
+                        self.root / "cache/invalid" / f"{cache_key}.json",
+                        {
+                            "purpose": purpose,
+                            "output": text,
+                            "finish": data["choices"][0].get("finish_reason"),
+                        },
+                    )
+                    partial = valid_items(text, schema)
+                    if partial is not None:
+                        return partial
+                    raise RuntimeError(f"Invalid structured model output: {purpose}") from None
                 messages = [
                     {
                         "role": "system",
@@ -467,6 +482,6 @@ class LLM:
                     self.root / "cache/invalid" / f"{cache_key}.json",
                     {"purpose": purpose, "output": text, "finish": data["choices"][0].get("finish_reason")},
                 )
-                if attempt == 2 or schema.__name__ in {"Routing", "Screening", "CapsuleNotes", "Analysis"}:
+                if attempt == 2:
                     raise RuntimeError(f"Invalid structured model output: {purpose}") from None
         raise RuntimeError("LLM retry exhausted")

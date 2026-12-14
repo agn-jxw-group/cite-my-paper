@@ -42,7 +42,8 @@ def weekly_runs(root, cfg, start, end):
     days = {start + timedelta(days=i) for i in range(7)}
     covered, usage, pending_before, catchup = set(), [], set(), set()
     categories = set(cfg.arxiv.categories)
-    for path in sorted((root / "output/runs").glob("*_daily/run.json")):
+    runs = root / "output/runs"
+    for path in sorted([*runs.glob("*_daily/run.json"), *runs.glob("*_retry/run.json")]):
         run = json.loads(path.read_text())
         if run.get("status") not in {"completed", "completed_with_errors"}:
             continue
@@ -50,8 +51,11 @@ def weekly_runs(root, cfg, start, end):
             continue
         if run["config"]["arxiv"]["include_revisions"] != cfg.arxiv.include_revisions or run.get("topic"):
             continue
-        target = date.fromisoformat(run["digest_date"])
-        if run.get("discovery_status") == "completed" and target >= start:
+        # Retry outcomes close historic queue entries but grant no discovery coverage
+        # and are billed separately from scheduled daily analysis.
+        retry = path.parent.name.endswith("_retry")
+        target = date.fromisoformat(run["created"][:10] if retry else run["digest_date"])
+        if not retry and run.get("discovery_status") == "completed" and target >= start:
             window = run["discovery_window"]
             left, right = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
             covered.update(d for d in days if left <= d <= right)
@@ -61,14 +65,17 @@ def weekly_runs(root, cfg, start, end):
         if queue.exists():
             for line in queue.read_text().splitlines():
                 item = json.loads(line)
-                if item["pending"]:
+                if item.get("status") == "Superseded":
+                    pending_before.discard(item["id"])
+                    catchup.discard(item["id"])
+                elif item["pending"]:
                     pending_before.add(item["id"])
                 elif target in days and item["id"] in pending_before:
                     catchup.add(item["id"])
                     pending_before.discard(item["id"])
                 else:
                     pending_before.discard(item["id"])
-        if target in days:
+        if target in days and not retry:
             usage.extend(run.get("usage", []))
     return sorted(str(d) for d in days - covered), usage, catchup, pending_before
 
@@ -95,12 +102,11 @@ def prepare_rows(store, cfg, start, end, catchup, pending_before, audit=None):
         elif not tracked:
             continue
         latest = group[0]
-        incomplete = status(latest) == "Pending"
-        if not incomplete:
+        if status(latest) != "Pending":
             superseded.extend(r["id"] for r in tracked if r != latest and r["id"] in pending_before)
-        if not scoped and latest not in tracked:
-            continue
-        options = scoped or tracked
+            if not scoped and latest not in tracked:
+                continue
+        options = scoped or group
         latest = options[0]
         screen = json.loads(latest["screened"] or "null") or {}
         analysis = json.loads(latest["analysis"] or "null") or {}

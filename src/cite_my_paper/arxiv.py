@@ -3,13 +3,12 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-
-import httpx
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
+import httpx
 from bs4 import BeautifulSoup
 
 from .core import CATEGORIES, Config, Network, digest, save
@@ -280,16 +279,25 @@ def pdf_source(folder, net, paper):
             "/" + ident
         ):
             raise ValueError("Expected the requested arXiv PDF version")
-        temp = path.with_suffix(".tmp")
-        temp.write_bytes(response.content)
-        temp.replace(path)
+        content = response.content
+    else:
+        content = path.read_bytes()
     try:
         raw = subprocess.run(
-            ["pdftotext", "-enc", "UTF-8", str(path), "-"], capture_output=True, check=True, timeout=90
+            ["pdftotext", "-enc", "UTF-8", "-", "-"],
+            input=content,
+            capture_output=True,
+            check=True,
+            timeout=90,
         ).stdout.decode("utf-8")
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         raise ValueError("PDF text extraction failed") from exc
-    return parse_pdf_text(raw, url)
+    data = parse_pdf_text(raw, url)
+    if not path.exists():
+        temp = path.with_suffix(".tmp")
+        temp.write_bytes(content)
+        temp.replace(path)
+    return data
 
 
 def parse_pdf_text(raw, url):

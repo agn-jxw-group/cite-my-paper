@@ -149,7 +149,7 @@ def retry(
             if status(row) != "Pending" or not in_dates(paper, start, end, cfg.arxiv.include_revisions):
                 continue
             is_failed = history(store, row).get("status") == "Failed"
-            if failed and not is_failed or is_failed and not (failed or ids):
+            if (failed and not is_failed) or (is_failed and not (failed or ids)):
                 continue
             selected.append(paper)
         if not selected:
